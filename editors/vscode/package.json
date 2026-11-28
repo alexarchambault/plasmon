@@ -9,7 +9,7 @@
     "url": "https://github.com/alexarchambault/plasmon-code.git"
   },
   "engines": {
-    "vscode": "^1.91.0"
+    "vscode": "^1.146.0"
   },
   "categories": [
     "Other"
@@ -291,8 +291,8 @@
   },
   "devDependencies": {
     "@types/mocha": "^10.0.10",
-    "@types/node": "20.x",
-    "@types/vscode": "~1.91.0",
+    "@types/node": "24.x",
+    "@types/vscode": "~1.146.0",
     "@vscode/test-cli": "^0.0.15",
     "@vscode/test-electron": "^3.1.0",
     "@vscode/vsce": "^4.1.1",
