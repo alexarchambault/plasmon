@@ -1,5 +1,10 @@
 package plasmon.bsp
 
+import ch.epfl.scala.bsp4j as b
+
+import scala.build.bsp.{WrappedSourceItem, WrappedSourcesItem, WrappedSourcesResult}
+import scala.jdk.CollectionConverters.*
+
 class MillWrappedSourcesTests extends munit.FunSuite {
 
   private val original = os.root / "project" / "build.mill"
@@ -98,5 +103,65 @@ class MillWrappedSourcesTests extends munit.FunSuite {
       MillWrappedSources.wrappers(generated("def a = 2\n"), _ => None),
       None
     )
+  }
+
+  test("wrappers computed from generated sources replace those Mill reports") {
+    val dir = os.temp.dir(prefix = "plasmon-tests")
+    try {
+      val workspace = dir / "project"
+      val code =
+        s"""def script = s${tq}foo
+           |                |bar
+           |                |$tq.stripMargin
+           |""".stripMargin
+      val buildFile = workspace / "build.mill"
+      os.write(buildFile, code, createFolders = true)
+      val dest      = workspace / "out/mill-build/generatedScriptSources.dest"
+      val generated = dest / "wrapped/build_/build.mill"
+      val top       = topWrapper.replace(original.toString, buildFile.toString)
+      os.write(generated, top + code.stripMargin + bottomWrapper, createFolders = true)
+      os.makeDir.all(dest / "support")
+
+      val target = new b.BuildTargetIdentifier((workspace / "mill-build").toNIO.toUri.toASCIIString)
+      val supportSource = new b.SourceItem(
+        (dest / "support").toNIO.toUri.toASCIIString,
+        b.SourceItemKind.DIRECTORY,
+        true
+      )
+      val sources =
+        new b.SourcesResult(List(new b.SourcesItem(target, List(supportSource).asJava)).asJava)
+
+      def item(original: os.Path, generated: os.Path, bottom: String) = {
+        val item = new WrappedSourceItem(
+          original.toNIO.toUri.toASCIIString,
+          generated.toNIO.toUri.toASCIIString
+        )
+        item.setTopWrapper(top)
+        item.setBottomWrapper(bottom)
+        item
+      }
+      // Mill cuts the user code by the length of the original, which is too long here
+      val fromMill = item(buildFile, generated, "")
+      // not generated in dest, kept as Mill reports it
+      val other = item(workspace / "foo.mill", dir / "elsewhere/foo.mill", "}")
+      val res = MillWrappedSources.fallback(
+        new WrappedSourcesResult(
+          List(new WrappedSourcesItem(target, List(fromMill, other).asJava)).asJava
+        ),
+        sources
+      )
+
+      val items = res.getItems.asScala.toList
+      assertEquals(items.map(_.getTarget), List(target))
+      val sourceItems = items.head.getSources.asScala.toList
+      assertEquals(
+        sourceItems.map(i => (i.getGeneratedUri, i.getTopWrapper, i.getBottomWrapper)),
+        List(
+          (generated.toNIO.toUri.toASCIIString, top, bottomWrapper),
+          (other.getGeneratedUri, top, "}")
+        )
+      )
+    }
+    finally os.remove.all(dir)
   }
 }

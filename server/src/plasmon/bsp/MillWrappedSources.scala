@@ -6,14 +6,18 @@ import plasmon.PlasmonEnrichments.*
 import scala.build.bsp.{WrappedSourceItem, WrappedSourcesItem, WrappedSourcesResult}
 import scala.jdk.CollectionConverters.*
 
-/** Works out the wrapped sources of Mill builds that don't report them.
+/** Works out the wrapped sources of Mill builds from the sources Mill generates.
   *
   * Since Mill 1.3, the sources Mill generates out of `build.mill` / `package.mill` files have the
-  * user code preceded by a `///SOURCE_CODE_START:<original path>` line, but
-  * `buildTarget/wrappedSources` still looks for the former
-  * `//SOURCECODE_ORIGINAL_CODE_START_MARKER` one, and reports nothing. The generated sources are
-  * still around, next to the `generatedScriptSources.dest/support` directory Mill reports as a
-  * generated source directory, so we compute the wrappers from them, the way Mill should.
+  * user code preceded by a `///SOURCE_CODE_START:<original path>` line. Up to Mill 1.4.0-M2,
+  * `buildTarget/wrappedSources` still looked for the former
+  * `//SOURCECODE_ORIGINAL_CODE_START_MARKER` one, and reported nothing. Since Mill 1.4.0, it
+  * reports them, but cuts the user code out of the generated source by the length of the original
+  * source, which goes wrong as soon as the user code Mill generated has a different length (see
+  * [[wrappers]], and on Windows, where it left the closing brace out of the bottom wrapper of
+  * `build.mill` files). The generated sources are around, next to the
+  * `generatedScriptSources.dest/support` directory Mill reports as a generated source directory, so
+  * we compute the wrappers from them, relying on lines rather than lengths.
   */
 object MillWrappedSources {
 
@@ -108,21 +112,18 @@ object MillWrappedSources {
     }
   }
 
-  /** Wrapped sources of the targets Mill reported none for, computed from their generated sources
+  /** Wrapped sources of Mill targets, computed from their generated sources when possible
+    *
+    * The wrapped sources computed from generated sources replace those Mill reported for the same
+    * generated sources. Those that can't be computed are kept as Mill reported them.
     */
   def fallback(
     wrappedSources: WrappedSourcesResult,
     sources: b.SourcesResult
   ): WrappedSourcesResult = {
 
-    val withWrappedSources = wrappedSources.getItems.asScala
-      .filter(!_.getSources.isEmpty)
-      .map(_.getTarget)
-      .toSet
-
     val computed = for {
       item <- sources.getItems.asScala.toList
-      if !withWrappedSources.contains(item.getTarget)
       wrappedDirs = item.getSources.asScala.toList
         .filter(_.getGenerated)
         .flatMap(_.getUri.maybeOsPathFromUri)
@@ -146,13 +147,30 @@ object MillWrappedSources {
         sourceItem
       }
       if sourceItems.nonEmpty
-    } yield new WrappedSourcesItem(item.getTarget, sourceItems.asJava)
+    } yield item.getTarget -> sourceItems
 
     if (computed.isEmpty) wrappedSources
     else {
-      val computedTargets = computed.map(_.getTarget).toSet
-      val kept = wrappedSources.getItems.asScala.filter(i => !computedTargets(i.getTarget))
-      new WrappedSourcesResult((kept ++ computed).asJava)
+      val computedMap = computed.toMap
+      def generatedPath(item: WrappedSourceItem) =
+        Option(item.getGeneratedUri).flatMap(_.maybeOsPathFromUri)
+      val fromMill = wrappedSources.getItems.asScala.toList.map { item =>
+        computedMap.get(item.getTarget) match {
+          case Some(computedItems) =>
+            val computedGenerated = computedItems.flatMap(generatedPath).toSet
+            val kept = item.getSources.asScala.toList
+              .filter(s => !generatedPath(s).exists(computedGenerated))
+            new WrappedSourcesItem(item.getTarget, (computedItems ++ kept).asJava)
+          case None =>
+            item
+        }
+      }
+      val reportedTargets = wrappedSources.getItems.asScala.map(_.getTarget).toSet
+      val notReported = computed.collect {
+        case (target, items) if !reportedTargets(target) =>
+          new WrappedSourcesItem(target, items.asJava)
+      }
+      new WrappedSourcesResult((fromMill ++ notReported).asJava)
     }
   }
 }
