@@ -41,14 +41,14 @@ object Versions {
   def binary(scalaVersion: String) = scalaVersion.split('.').take(2).mkString(".")
 
   def sbtBloop = "2.1.3"
-  def sbt      = "1.9.9"
+  def sbt      = "1.13.1"
 
   object Test {
     def mill            = "1.4.0"
     def codeServer      = "4.146.0"
     def millwCommit     = "1.4.0"
-    def sbt             = "1.12.4"
-    def sbtExtrasCommit = "c28642dc97914b82f5e5a1cdfd39710c1c5e95ce"
+    def sbt             = "1.13.1"
+    def sbtExtrasCommit = "3753978124ced8fe1e1c50193368c16233606a05"
   }
 
   def libericaNik = "25.0.5.1"

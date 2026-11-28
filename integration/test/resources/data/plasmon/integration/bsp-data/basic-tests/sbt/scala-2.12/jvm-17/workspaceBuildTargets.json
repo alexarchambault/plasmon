@@ -94,7 +94,7 @@
       },
       "dataKind": "sbt",
       "data": {
-        "sbtVersion": "1.12.4",
+        "sbtVersion": "1.13.1",
         "autoImports": [
           "import _root_.scala.xml.{TopScope\u003d\u003e$scope}",
           "import _root_.sbt._",
@@ -102,7 +102,7 @@
           "import _root_.sbt.nio.Keys._",
           "import _root_.sbt.ScriptedPlugin.autoImport._, _root_.sbt.plugins.JUnitXmlReportPlugin.autoImport._, _root_.sbt.plugins.MiniDependencyTreePlugin.autoImport._",
           "import _root_.sbt.plugins.IvyPlugin, _root_.sbt.plugins.JvmPlugin, _root_.sbt.plugins.CorePlugin, _root_.sbt.ScriptedPlugin, _root_.sbt.plugins.SbtPlugin, _root_.sbt.plugins.SemanticdbPlugin, _root_.sbt.plugins.JUnitXmlReportPlugin, _root_.sbt.plugins.Giter8TemplatePlugin, _root_.sbt.plugins.MiniDependencyTreePlugin",
-          "import $18f1ca6008a823b467d4.`test$minusmod`"
+          "import $2c3f44e990178378bf89.`test$minusmod`"
         ],
         "scalaBuildTarget": {
           "scalaOrganization": "org.scala-lang",
