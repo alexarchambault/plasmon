@@ -1,6 +1,6 @@
 [
   {
-    "path": ".plasmon/readonly/dependencies/mill-core-api_3-1.4.0-M2-sources.jar/mill/api/internal/Applicative.scala",
+    "path": ".plasmon/readonly/dependencies/mill-core-api_3-1.4.0-sources.jar/mill/api/internal/Applicative.scala",
     "line": 22,
     "colRange": [
       8,
@@ -9,8 +9,8 @@
     "content": "apply"
   },
   {
-    "path": ".plasmon/readonly/dependencies/mill-libs-javalib_3-1.4.0-M2-sources.jar/mill/javalib/JavaModule.scala",
-    "line": 169,
+    "path": ".plasmon/readonly/dependencies/mill-libs-javalib_3-1.4.0-sources.jar/mill/javalib/JavaModule.scala",
+    "line": 171,
     "colRange": [
       6,
       13

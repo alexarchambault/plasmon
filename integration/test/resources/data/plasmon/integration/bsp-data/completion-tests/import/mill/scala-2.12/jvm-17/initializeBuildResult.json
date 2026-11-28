@@ -1,6 +1,6 @@
 {
   "displayName": "mill-bsp",
-  "version": "1.4.0-M2",
+  "version": "1.4.0",
   "bspVersion": "2.2.0-M2",
   "capabilities": {
     "compileProvider": {
