@@ -59,7 +59,6 @@ object Server extends caseapp.Command[ServerOptions] {
     Index,
     Inspect,
     Repl,
-    ReplStop,
     BspAdd,
     BspBuildTargets,
     BspClean,
@@ -85,7 +84,6 @@ object Server extends caseapp.Command[ServerOptions] {
     ModuleLoad,
     ModuleLoadAll,
     RefreshStatus,
-    Reload,
     ShowIndex,
     Withdraw
   )
