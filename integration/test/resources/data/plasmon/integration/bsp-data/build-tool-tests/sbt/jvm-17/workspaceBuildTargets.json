@@ -209,7 +209,7 @@
       },
       "dataKind": "sbt",
       "data": {
-        "sbtVersion": "1.12.4",
+        "sbtVersion": "1.13.1",
         "autoImports": [
           "import _root_.scala.xml.{TopScope\u003d\u003e$scope}",
           "import _root_.sbt._",

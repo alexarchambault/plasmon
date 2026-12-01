@@ -32,7 +32,11 @@ class BuildToolTests extends PlasmonSuite {
     jvm: Labelled[String]
   ): Unit = {
 
+    // The string literals of the files have the line breaks of the checkout, CRLF on Windows.
+    // What build tools report depends on them (Mill reports a shorter bottom wrapper for
+    // build.mill files ending with CRLF), and the recordings have to be the same everywhere.
     val files = BuildToolTests.projectFiles(buildTool, scalaVersion, jvm.value)
+      .map { case (path, content) => (path, content.replace("\r\n", "\n")) }
 
     withWorkspaceAndServer(
       extraServerOpts = Seq("--jvm", jvm.value),

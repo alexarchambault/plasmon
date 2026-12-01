@@ -1,7 +1,7 @@
 [
   {
-    "path": ".plasmon/readonly/dependencies/mill-libs-scalalib_3-1.4.0-M2-sources.jar/mill/scalalib/ScalaModule.scala",
-    "line": 27,
+    "path": ".plasmon/readonly/dependencies/mill-libs-scalalib_3-1.4.0-sources.jar/mill/scalalib/ScalaModule.scala",
+    "line": 28,
     "colRange": [
       6,
       17

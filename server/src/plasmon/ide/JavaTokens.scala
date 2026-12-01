@@ -51,7 +51,8 @@ private object JavaTokens {
               case ch   => buffer += createToken(ch.toString())
             }
           case _ =>
-            buffer += createToken(scanner.getCurrentTokenSource.mkString)
+            // Not getCurrentTokenSource: that's the processed content for text blocks
+            buffer += createToken(new String(source.chars, start, end - start))
         }
         loop(scanner.getNextToken)
       }

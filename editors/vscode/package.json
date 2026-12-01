@@ -9,7 +9,7 @@
     "url": "https://github.com/alexarchambault/plasmon-code.git"
   },
   "engines": {
-    "vscode": "^1.91.0"
+    "vscode": "^1.146.0"
   },
   "categories": [
     "Other"
@@ -291,17 +291,17 @@
   },
   "devDependencies": {
     "@types/mocha": "^10.0.10",
-    "@types/node": "20.x",
-    "@types/vscode": "~1.91.0",
+    "@types/node": "24.x",
+    "@types/vscode": "~1.146.0",
     "@vscode/test-cli": "^0.0.15",
     "@vscode/test-electron": "^3.1.0",
     "@vscode/vsce": "^4.1.1",
     "eslint": "^10.15.0",
     "typescript": "~6.0.3",
-    "typescript-eslint": "^8.73.0"
+    "typescript-eslint": "^8.74.0"
   },
   "dependencies": {
-    "vscode-languageclient": "^11.0.0"
+    "vscode-languageclient": "^11.0.1"
   },
   "extensionPack": [
     "scala-lang.scala"
