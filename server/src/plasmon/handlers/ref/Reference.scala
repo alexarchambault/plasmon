@@ -26,15 +26,24 @@ object Reference {
             val path = params.getTextDocument.getUri.osPathFromUri
             server.bspData.inverseSources(path) match {
               case Some(targetId) =>
-                SourcePath.withContext { ctx => // FIXME Escapes
-                  server.referenceIndex
-                    .references(targetId.module, params, token)(using ctx)
-                    .map { references =>
-                      references
-                        .flatMap(_.locations)
-                        .asJava
-                    }(using definitionStuffEc)
-                }
+                // The context is used by the returned future, so it can only be
+                // closed once that future completes (not when it's created)
+                val ctx = new SourcePath.Context
+                val res =
+                  try
+                    server.referenceIndex
+                      .references(targetId.module, params, token)(using ctx)
+                      .map { references =>
+                        references
+                          .flatMap(_.locations)
+                          .asJava
+                      }(using definitionStuffEc)
+                  catch {
+                    case t: Throwable =>
+                      ctx.close()
+                      throw t
+                  }
+                res.andThen(_ => ctx.close())(using definitionStuffEc)
               case None =>
                 scribe.warn(s"No build target found for $path in references handler")
                 Future.successful(Nil.asJava)
