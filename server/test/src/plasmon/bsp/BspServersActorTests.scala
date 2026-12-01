@@ -1,0 +1,176 @@
+package plasmon.bsp
+
+import ch.epfl.scala.bsp4j as b
+import plasmon.Logger
+import plasmon.languageclient.{PlasmonLanguageClient, PlasmonNoopLanguageClient}
+
+import java.lang.reflect.{InvocationHandler, Method, Proxy}
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.atomic.AtomicInteger
+
+class BspServersActorTests extends munit.FunSuite {
+
+  private val workspace = os.Path("/workspace")
+
+  /** Counts the shutdown requests it receives, answers nothing else */
+  private final class FakeBuildServer {
+    val shutdownCount = new AtomicInteger
+    val server: PlasmonBuildServer =
+      Proxy.newProxyInstance(
+        classOf[PlasmonBuildServer].getClassLoader,
+        Array(classOf[PlasmonBuildServer]),
+        new InvocationHandler {
+          def invoke(proxy: Object, method: Method, args: Array[Object]): Object =
+            method.getName match {
+              case "buildShutdown" =>
+                shutdownCount.incrementAndGet()
+                CompletableFuture.completedFuture[Object](null)
+              case "onBuildExit" => null
+              case "hashCode"    => Integer.valueOf(System.identityHashCode(proxy))
+              case "equals"      => java.lang.Boolean.valueOf(proxy eq args(0))
+              case "toString"    => "FakeBuildServer"
+              case other         => throw new UnsupportedOperationException(other)
+            }
+        }
+      ).asInstanceOf[PlasmonBuildServer]
+  }
+
+  // client, proc, and logger are left null: closing them fails, and the actor logs that and
+  // goes on with the next shutdown step
+  private def connection(
+    info: BuildServerInfo,
+    name: String,
+    fake: FakeBuildServer = new FakeBuildServer
+  ): BspConnection =
+    BspConnection(
+      new b.InitializeBuildResult(
+        name,
+        "0.1.0",
+        b.Bsp4j.PROTOCOL_VERSION,
+        new b.BuildServerCapabilities
+      ),
+      BuildServerLauncher(info, name, None),
+      fake.server,
+      null,
+      None,
+      null,
+      null
+    )
+
+  private object FakeServer extends BspServersServerLike {
+    def javaHome: os.Path                     = ???
+    def logJsonrpcInput: Boolean              = false
+    def enableBestEffortMode: Boolean         = false
+    def bloopJavaHome: () => os.Path          = () => ???
+    def workingDir: os.Path                   = workspace
+    def loggerManager: Logger.Manager         = ???
+    def tools: BuildTool.Tools                = ???
+    def languageClient: PlasmonLanguageClient = PlasmonNoopLanguageClient
+    def createBuildClient(buildToolId: String, buildToolName: String): PlasmonBuildClientImpl =
+      ???
+  }
+
+  private def withActor[T](f: BspServersActor => T): T = {
+    val ctx   = new castor.Context.Test()
+    val actor = new BspServersActor(FakeServer)(using ctx)
+    try f(actor)
+    finally actor.close()
+  }
+
+  test("state add and remove keep all views consistent") {
+    val mill   = BuildTool.Mill(workspace)
+    val bloop  = BuildTool.Bloop(workspace)
+    val conn1  = connection(BuildServerInfo.Mill(workspace), "mill-bsp")
+    val conn2  = connection(BuildServerInfo.Bloop(workspace), "bloop")
+    val state1 = BspServersActor.State.empty.add(mill, Seq(conn1)).toOption.get
+    val state2 = state1.add(bloop, Seq(conn2)).toOption.get
+
+    assertEquals(state2.connections, Seq(mill -> Seq(conn1), bloop -> Seq(conn2)))
+    assertEquals(state2.byInfo.keySet, Set(conn1.info, conn2.info))
+    assertEquals(
+      state2.byWorkspaceAndName.keySet,
+      Set(workspace -> "mill-bsp", workspace -> "bloop")
+    )
+    assertEquals(state2.buildToolOf(conn2.info), Some(bloop))
+
+    assert(state2.add(mill, Seq(conn1)).isLeft)
+
+    val state3 = state2.remove(conn1.info)
+    assertEquals(state3.connections, Seq(bloop -> Seq(conn2)))
+    assertEquals(state3.byInfo.keySet, Set(conn2.info))
+    assertEquals(state3.byWorkspaceAndName.keySet, Set(workspace -> "bloop"))
+    assertEquals(state3.remove(conn1.info), state3)
+  }
+
+  test("close shuts down each connection once, even if called several times") {
+    val fake1 = new FakeBuildServer
+    val fake2 = new FakeBuildServer
+    withActor { actor =>
+      assertEquals(
+        actor.add(
+          BuildTool.Mill(workspace),
+          Seq(connection(BuildServerInfo.Mill(workspace), "mill-bsp", fake1))
+        ),
+        Right(())
+      )
+      assertEquals(
+        actor.add(
+          BuildTool.Bloop(workspace),
+          Seq(connection(BuildServerInfo.Bloop(workspace), "bloop", fake2))
+        ),
+        Right(())
+      )
+      assertEquals(actor.connections.length, 2)
+
+      actor.close()
+      assert(actor.connections.isEmpty)
+      assert(actor.byInfo.isEmpty)
+      assert(actor.byWorkspaceAndName.isEmpty)
+
+      actor.close()
+    }
+    assertEquals(fake1.shutdownCount.get(), 1)
+    assertEquals(fake2.shutdownCount.get(), 1)
+  }
+
+  test("connections added after close are shut down right away") {
+    val fake = new FakeBuildServer
+    withActor { actor =>
+      actor.close()
+      val res =
+        actor.add(
+          BuildTool.Mill(workspace),
+          Seq(connection(BuildServerInfo.Mill(workspace), "mill-bsp", fake))
+        )
+      assert(res.isLeft)
+      assert(actor.connections.isEmpty)
+      assertEquals(fake.shutdownCount.get(), 1)
+    }
+    assertEquals(fake.shutdownCount.get(), 1)
+  }
+
+  test("connections added concurrently with close are all shut down once") {
+    val fakes = (0 until 50).map(_ => new FakeBuildServer)
+    withActor { actor =>
+      val threads: Seq[Thread] = fakes.zipWithIndex.map {
+        case (fake, idx) =>
+          val ws = workspace / s"project-$idx"
+          val runnable: Runnable = () => {
+            actor.add(
+              BuildTool.Mill(ws),
+              Seq(connection(BuildServerInfo.Mill(ws), "mill-bsp", fake))
+            )
+            ()
+          }
+          new Thread(runnable)
+      }
+      threads.take(25).foreach(_.start())
+      actor.close()
+      threads.drop(25).foreach(_.start())
+      threads.foreach(_.join())
+      assert(actor.connections.isEmpty)
+    }
+    for (fake <- fakes)
+      assertEquals(fake.shutdownCount.get(), 1)
+  }
+}
