@@ -61,7 +61,8 @@ trait PlasmonSuite extends munit.FunSuite {
                 case Success(any) =>
                   any
                 case Failure(ex) =>
-                  val retry = remaining > 0
+                  // Past the timeout, munit reports a failure whatever happens next
+                  val retry = remaining > 0 && elapsed() < munitTimeout
                   handleError(ex, retry)
                   if (retry)
                     helper(remaining - 1)
