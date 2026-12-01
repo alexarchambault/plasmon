@@ -170,10 +170,13 @@ describe("with a Plasmon server", function()
     vim.api.nvim_buf_set_lines(state.bufnr, println_line, println_line + 1, false, { "    println(greeting(42))" })
     vim.cmd("silent write")
     vim.cmd("Plasmon compile")
+    local function describe()
+      return h.describe_diagnostics(state.bufnr)
+    end
     local diagnostics = h.wait_for("an error diagnostic", function()
       local diags = vim.diagnostic.get(state.bufnr, { severity = vim.diagnostic.severity.ERROR })
       return #diags > 0 and diags
-    end, timeout)
+    end, timeout, describe)
     h.eq(println_line, diagnostics[1].lnum)
 
     vim.api.nvim_buf_set_lines(state.bufnr, println_line, println_line + 1, false, { '    println(greeting("world"))' })
@@ -181,7 +184,7 @@ describe("with a Plasmon server", function()
     vim.cmd("Plasmon compile")
     h.wait_for("errors to go away", function()
       return #vim.diagnostic.get(state.bufnr, { severity = vim.diagnostic.severity.ERROR }) == 0
-    end, timeout)
+    end, timeout, describe)
   end)
 
   it("shows code lenses, without VS Code icons", function()
