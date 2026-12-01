@@ -123,6 +123,43 @@ object ProjectOps {
       .filter(tool => !alreadyAdded.contains(tool.buildTool))
   }
 
+  /** The loaded build tool with id `toolId`, as listed by `plasmon/listRunningBuildTools`.
+    *
+    * Loaded build tools are looked up among the loaded ones rather than re-discovered: discovery
+    * leaves out what's already loaded (Scala CLI), and can't find some build tools at all (`--bsp`
+    * ones, [[plasmon.bsp.BuildTool.Bsp]]).
+    *
+    * Several Scala CLI build tools for different directories share the same id. When that happens,
+    * the one closest to `currentFile` wins.
+    */
+  def findLoadedBuildTool(
+    loaded: Seq[plasmon.bsp.BuildTool],
+    toolId: String,
+    currentFile: Option[os.Path]
+  ): Either[String, plasmon.bsp.BuildTool] =
+    loaded.filter(_.id == toolId) match {
+      case Seq()     => Left(s"Build tool $toolId not loaded")
+      case Seq(tool) => Right(tool)
+      case candidates =>
+        def roots(tool: plasmon.bsp.BuildTool): Seq[os.Path] =
+          tool match {
+            case sc: plasmon.bsp.BuildTool.ScalaCli if sc.sources.nonEmpty => sc.sources
+            case other                                                     => Seq(other.workspace)
+          }
+        val matching = currentFile.toSeq.flatMap { file =>
+          candidates.flatMap { tool =>
+            roots(tool).filter(file.startsWith).map(root => (root.segmentCount, tool))
+          }
+        }
+        if (matching.isEmpty)
+          Left(
+            s"Several build tools $toolId loaded (${candidates.map(_.workspace).mkString(", ")}), " +
+              "pass a file to pick one"
+          )
+        else
+          Right(matching.maxBy(_._1)._2)
+    }
+
   /** The modules a file belongs to: those not loaded yet, best candidate first, then the loaded
     * ones.
     */

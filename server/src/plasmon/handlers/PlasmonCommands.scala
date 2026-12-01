@@ -412,92 +412,79 @@ object PlasmonCommands {
     },
     CommandHandler.of("plasmon/unloadBuildTool", refreshStatus = true) { (params, _) =>
 
+      // The discover id clients pass along with the tool id isn't needed: loaded build tools are
+      // looked up by their id alone
       def unload(
-        discoverId: String,
         toolId: String,
         currentFileOpt: Option[os.Path]
       ): CompletableFuture[Object] = {
         val f = Future {
-          BspUtil.BuildToolDiscover.map.get(discoverId) match {
-            case Some(discover) =>
-              val tools = discover.check(
-                server.workspace(),
-                currentFileOpt,
-                server.bspServers.list.map(_._1).toSet
-              )
-              tools.find(_.buildTool.id == toolId) match {
-                case Some(tool) =>
-                  implicit val ec = server.pools.requestsEces
-                  val allInfo = tool.buildTool.launcher(server.tools).info +:
-                    tool.buildTool.extraLaunchers.map(_.info)
-                  val results = Future.traverse(allInfo) { info =>
-                    for {
-                      removedFromIndexer    <- Future(indexer.dontReloadBuildTool(info))
-                      removedFromServerList <- server.bspServers.remove(info).map(_.nonEmpty)
-                    } yield {
-                      if (!removedFromIndexer)
-                        scribe.warn(s"Build tool $info wasn't removed from indexer")
-                      if (!removedFromServerList)
-                        scribe.warn(s"Build tool $info wasn't removed from server list")
-                      (removedFromIndexer, removedFromServerList)
-                    }
-                  }
-                  val f = results
-                    .flatMap { l =>
-                      if (l.exists(_._1))
-                        Future {
-                          indexer.persist()
-                          l
-                        }
-                      else
-                        Future.successful(l)
-                    }
-                    .flatMap { l =>
-                      if (l.exists(_._2))
-                        Future {
-                          server.bspServers.persist()
-                          l
-                        }
-                      else
-                        Future.successful(l)
-                    }
-
-                  f.onComplete {
-                    case Success(_) =>
-                      // Could that if be put right before onComplete instead?
-                      if (allInfo.exists(info => server.bspData.targetData(info).isDefined))
-                        indexer.reIndex().onComplete {
-                          case Success(()) =>
-                          case Failure(ex) =>
-                            scribe.error("Error re-indexing", ex)
-                        }(using pools.dummyEc)
-                    case Failure(_) =>
-                    // Ignored, reported via the returned future
-                  }
-
-                  f.map { l =>
-                    val removedAny = l.exists(res => res._1 || res._2)
-                    if (removedAny)
-                      LoadBuildToolResult(success = true, None)
-                    else
-                      LoadBuildToolResult(
-                        success = false,
-                        Some(s"Build tool $toolId wasn't loaded")
-                      )
-                  }
-                case None =>
-                  Future.successful {
-                    LoadBuildToolResult(
-                      success = false,
-                      Some(s"Build tool $toolId not found (internal error)")
-                    )
-                  }
+          ProjectOps.findLoadedBuildTool(
+            server.bspServers.list.map(_._1),
+            toolId,
+            currentFileOpt
+          ) match {
+            case Right(buildTool) =>
+              implicit val ec = server.pools.requestsEces
+              val allInfo = buildTool.launcher(server.tools).info +:
+                buildTool.extraLaunchers.map(_.info)
+              val results = Future.traverse(allInfo) { info =>
+                for {
+                  removedFromIndexer    <- Future(indexer.dontReloadBuildTool(info))
+                  removedFromServerList <- server.bspServers.remove(info).map(_.nonEmpty)
+                } yield {
+                  if (!removedFromIndexer)
+                    scribe.warn(s"Build tool $info wasn't removed from indexer")
+                  if (!removedFromServerList)
+                    scribe.warn(s"Build tool $info wasn't removed from server list")
+                  (removedFromIndexer, removedFromServerList)
+                }
               }
-            case None =>
-              Future.successful(LoadBuildToolResult(
-                success = false,
-                Some(s"Build tool $toolId not found")
-              ))
+              val f = results
+                .flatMap { l =>
+                  if (l.exists(_._1))
+                    Future {
+                      indexer.persist()
+                      l
+                    }
+                  else
+                    Future.successful(l)
+                }
+                .flatMap { l =>
+                  if (l.exists(_._2))
+                    Future {
+                      server.bspServers.persist()
+                      l
+                    }
+                  else
+                    Future.successful(l)
+                }
+
+              f.onComplete {
+                case Success(_) =>
+                  // Could that if be put right before onComplete instead?
+                  if (allInfo.exists(info => server.bspData.targetData(info).isDefined))
+                    indexer.reIndex().onComplete {
+                      case Success(()) =>
+                      case Failure(ex) =>
+                        scribe.error("Error re-indexing", ex)
+                    }(using pools.dummyEc)
+                case Failure(_) =>
+                // Ignored, reported via the returned future
+              }
+
+              f.map { l =>
+                val removedAny = l.exists(res => res._1 || res._2)
+                if (removedAny)
+                  LoadBuildToolResult(success = true, None)
+                else
+                  LoadBuildToolResult(
+                    success = false,
+                    Some(s"Build tool $toolId wasn't loaded")
+                  )
+              }
+            case Left(error) =>
+              Future.successful(LoadBuildToolResult(success = false, Some(error)))
           }
         }(using server.pools.requestsEces)
 
@@ -509,13 +496,13 @@ object PlasmonCommands {
       }
 
       if (params.arguments.length == 2)
-        params.asValues[String, String]("plasmon/unloadBuildTool") { (discoverId, toolId) =>
-          unload(discoverId, toolId, None)
+        params.asValues[String, String]("plasmon/unloadBuildTool") { (_, toolId) =>
+          unload(toolId, None)
         }
       else
         params.asValues[String, String, String]("plasmon/unloadBuildTool") {
-          (discoverId, toolId, strPath) =>
-            unload(discoverId, toolId, Some(strPath.osPathFromUri))
+          (_, toolId, strPath) =>
+            unload(toolId, Some(strPath.osPathFromUri))
         }
     },
     buildToolRestartCommand(server, indexer, pools, "plasmon/buildToolRestart", hard = true),
