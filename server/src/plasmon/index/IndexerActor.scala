@@ -67,11 +67,11 @@ class IndexerActor(
   protected def progressId   = "indexer"
   protected def progressName = "Indexer"
 
+  /** Whether the ongoing indexing run should stop, superseded by a newer Index message or cancelled
+    * by an InterruptIndexing one
+    */
   private def interruptIndexing(): Boolean =
-    isAwaiting {
-      case _: Message.Index => true
-      case _                => false
-    }
+    isAwaiting(_.interruptsIndexing)
   // set by the actor thread, completed from the threads sending messages
   @volatile private var interruptIndexingPromiseOpt = Option.empty[Promise[Unit]]
   private def resetInterruptIndexingPromise(): Unit = {
@@ -81,16 +81,13 @@ class IndexerActor(
 
   override def send(t: Message)(implicit fileName: FileName, line: Line): Unit = {
     super.send(t)
-    t match {
-      case _: Message.Index =>
-        interruptIndexingPromiseOpt.foreach(_.trySuccess(()))
-      case Message.InterruptIndexing =>
-        interruptIndexingPromiseOpt.foreach(_.trySuccess(()))
-      case _ =>
-    }
+    if (t.interruptsIndexing)
+      interruptIndexingPromiseOpt.foreach(_.trySuccess(()))
   }
 
-  /** Callbacks of index runs superseded by a newer Index message, called once that one is done */
+  /** Callbacks of index runs superseded by a newer Index message, called once that one is done, or
+    * interrupted by an InterruptIndexing message, failed when it gets processed
+    */
   private var supersededOnDone = Seq.empty[Try[Unit] => Unit]
 
   override def runBatch(msgs: Seq[Message]): Unit = {
@@ -153,7 +150,8 @@ class IndexerActor(
             supersededOnDone = Nil
             onDone.foreach(_(res))
           case _ =>
-            // A newer Index message is waiting: its run reports to our callers too
+            // A newer Index message is waiting, and its run reports to our callers too, or an
+            // InterruptIndexing one is, and fails our callers with IndexingInterruptedException
             for (case Failure(ex) <- resOpt)
               scribe.warn("Interrupted indexing run failed", ex)
             supersededOnDone = supersededOnDone ++ indexMessage.onDone
@@ -1468,7 +1466,15 @@ object IndexerActor {
     }
   final class IndexingInterruptedException extends Exception("Indexing interrupted")
 
-  sealed abstract class Message extends Product with Serializable
+  sealed abstract class Message extends Product with Serializable {
+
+    /** Whether this message, waiting to be processed, should stop an ongoing indexing run */
+    def interruptsIndexing: Boolean =
+      this match {
+        case _: Message.Index | Message.InterruptIndexing => true
+        case _                                            => false
+      }
+  }
   object Message {
     case object InterruptIndexing extends Message
     final case class Index(
