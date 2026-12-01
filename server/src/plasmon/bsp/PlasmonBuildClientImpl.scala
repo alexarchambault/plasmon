@@ -246,8 +246,11 @@ class PlasmonBuildClientImpl(
 
     for (details <- Option(tasksProgress.get(params.getTaskId.getId))) {
       val success = tasksProgress.remove(details.id) != null
+      // Only remove the entry if it still points at this task: another task for the same target
+      // may have started since, and taken it over
       if (success)
-        tasksProgressIdFromUri.remove(details.uri)
+        for (uri <- details.uri)
+          tasksProgressIdFromUri.remove(uri, details.id)
       for (f <- onProgress0; uri <- details.uri)
         f(uri)
     }
@@ -266,6 +269,10 @@ class PlasmonBuildClientImpl(
       )
     detailsOpt.flatMap(_.progress)
   }
+
+  // for tests
+  private[bsp] def trackedProgressUris(): Set[String] =
+    tasksProgressIdFromUri.keySet().asScala.toSet
 
   def logger: Option[Logger] =
     loggerOpt
