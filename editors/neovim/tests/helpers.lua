@@ -10,17 +10,43 @@ M.plugin_dir = vim.fs.dirname(M.tests_dir)
 ---@param what string
 ---@param cond fun(): T
 ---@param timeout_ms? integer
+---@param details? fun(): string what to add to the error message on timeout
 ---@return T
-function M.wait_for(what, cond, timeout_ms)
+function M.wait_for(what, cond, timeout_ms, details)
   local value
   local ok = vim.wait(timeout_ms or 10000, function()
     value = cond()
     return value
   end, 20)
   if not ok then
-    error("Timed out waiting for " .. what, 2)
+    local msg = "Timed out waiting for " .. what
+    if details then
+      msg = msg .. "\n" .. details()
+    end
+    error(msg, 2)
   end
   return value
+end
+
+--- The diagnostics of a buffer, one per line, with their source, for error messages.
+---@param bufnr integer
+---@return string
+function M.describe_diagnostics(bufnr)
+  local diags = vim.diagnostic.get(bufnr)
+  if #diags == 0 then
+    return "no diagnostics"
+  end
+  local lines = {}
+  for _, d in ipairs(diags) do
+    table.insert(lines, ("%d:%d %s [%s] %s"):format(
+      d.lnum,
+      d.col,
+      vim.diagnostic.severity[d.severity] or tostring(d.severity),
+      d.source or "no source",
+      (d.message:gsub("\n", " "))
+    ))
+  end
+  return "diagnostics:\n  " .. table.concat(lines, "\n  ")
 end
 
 function M.eq(expected, actual, msg)

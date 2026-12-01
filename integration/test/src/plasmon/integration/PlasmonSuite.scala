@@ -1,7 +1,9 @@
 package plasmon.integration
 
+import java.util.concurrent.TimeoutException
+
 import scala.concurrent.{Await, Future}
-import scala.concurrent.duration.{Duration, IntMult}
+import scala.concurrent.duration.{Duration, DurationLong, FiniteDuration, IntMult}
 import scala.util.{Failure, Success, Try}
 
 trait PlasmonSuite extends munit.FunSuite {
@@ -18,6 +20,9 @@ trait PlasmonSuite extends munit.FunSuite {
       (a.init, a.last)
     }
     super.test(options) {
+      // munit starts its timeout right before running this
+      val start                     = System.nanoTime()
+      def elapsed(): FiniteDuration = (System.nanoTime() - start).nanos
       PlasmonSuite.lock.synchronized {
         System.err.println(
           s"${Console.BLUE}Running ${classNameInit.mkString(".")}" + "." +
@@ -56,7 +61,8 @@ trait PlasmonSuite extends munit.FunSuite {
                 case Success(any) =>
                   any
                 case Failure(ex) =>
-                  val retry = remaining > 0
+                  // Past the timeout, munit reports a failure whatever happens next
+                  val retry = remaining > 0 && elapsed() < munitTimeout
                   handleError(ex, retry)
                   if (retry)
                     helper(remaining - 1)
@@ -64,7 +70,16 @@ trait PlasmonSuite extends munit.FunSuite {
                     throw ex
               }
 
-            helper(retryCount)
+            val res0 = helper(retryCount)
+            // munit doesn't interrupt synchronous tests: its timeout only marks them as failed
+            // once they return. Fail here too, so that the log of the test, with whatever made it
+            // slow, is kept rather than deleted as the one of a successful test.
+            val elapsed0 = elapsed()
+            if (elapsed0 > munitTimeout)
+              throw new TimeoutException(
+                s"Test passed, but took ${elapsed0.toSeconds} s, more than its $munitTimeout timeout"
+              )
+            res0
           }
           System.err.flush()
           res

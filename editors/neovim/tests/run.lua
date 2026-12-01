@@ -3,8 +3,8 @@
 -- nvim --clean --headless -l editors/neovim/tests/run.lua [spec...] [--filter <pattern>]
 --
 -- Specs are files under editors/neovim/tests/ named <name>_spec.lua, passed by name ("unit",
--- "integration"). Each spec calls describe() / it() / before_each() / after_each(), all
--- globals set up here. Exits with a non-zero code if any test fails.
+-- "integration"). Each spec calls describe() / it() / before_each() / after_each() /
+-- on_failure(), all globals set up here. Exits with a non-zero code if any test fails.
 
 local tests_dir = vim.fs.dirname(vim.fs.normalize(vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p")))
 local plugin_dir = vim.fs.dirname(tests_dir)
@@ -63,6 +63,13 @@ function _G.after_each(fn)
   table.insert(hooks.after, fn)
 end
 
+--- Functions called with the name and error of each failing test, to print what helps
+--- understand the failure (logs, …).
+local failure_hooks = {}
+function _G.on_failure(fn)
+  table.insert(failure_hooks, fn)
+end
+
 local function out(s)
   io.stdout:write(s .. "\n")
   io.stdout:flush()
@@ -106,6 +113,12 @@ for _, test in ipairs(tests) do
       table.insert(failures, { name = test.name, err = err })
       out(("  FAIL  %s (%.1fs)"):format(test.name, duration))
       out("        " .. tostring(err):gsub("\n", "\n        "))
+      for _, hook in ipairs(failure_hooks) do
+        local hook_ok, hook_err = xpcall(hook, debug.traceback, test.name, err)
+        if not hook_ok then
+          out("        on_failure hook failed: " .. tostring(hook_err))
+        end
+      end
     end
   end
 end
