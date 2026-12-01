@@ -196,9 +196,20 @@ describe("with a Plasmon server", function()
 
   it("reports compilation errors", function()
     focus_main()
+    -- Like :Plasmon compile (covered against the fake server), but returning once the compilation
+    -- is over, so that the next step doesn't overlap with it
+    local function compile()
+      h.request(
+        state.client,
+        "workspace/executeCommand",
+        { command = "plasmon/compile", arguments = { vim.uri_from_bufnr(state.bufnr) } },
+        timeout,
+        state.bufnr
+      )
+    end
     vim.api.nvim_buf_set_lines(state.bufnr, println_line, println_line + 1, false, { "    println(greeting(42))" })
     vim.cmd("silent write")
-    vim.cmd("Plasmon compile")
+    compile()
     local function describe()
       return h.describe_diagnostics(state.bufnr)
     end
@@ -210,7 +221,7 @@ describe("with a Plasmon server", function()
 
     vim.api.nvim_buf_set_lines(state.bufnr, println_line, println_line + 1, false, { '    println(greeting("world"))' })
     vim.cmd("silent write")
-    vim.cmd("Plasmon compile")
+    compile()
     h.wait_for("errors to go away", function()
       return #vim.diagnostic.get(state.bufnr, { severity = vim.diagnostic.severity.ERROR }) == 0
     end, timeout, describe)
