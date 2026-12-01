@@ -46,7 +46,7 @@ import java.util.concurrent.atomic.AtomicReference
 import javax.tools.JavaFileManager
 
 import scala.annotation.tailrec
-import scala.concurrent.{Await, ExecutionContextExecutorService, Future}
+import scala.concurrent.{Await, ExecutionContext, ExecutionContextExecutorService, Future}
 import scala.concurrent.duration.Duration
 import scala.jdk.CollectionConverters.*
 import scala.jdk.javaapi.FutureConverters
@@ -631,10 +631,10 @@ class PresentationCompilers(
   ): Future[List[ReferencesResult]] = {
     // we filter only Scala files, since `references` for Java are not implemented
     val filteredFiles = searchFiles.filter(_.isScala)
-    val results =
-      if (symbols.isEmpty || filteredFiles.isEmpty) Nil
-      else
-        withUncachedCompiler(id, debug) { compiler =>
+    if (symbols.isEmpty || filteredFiles.isEmpty) Future.successful(Nil)
+    else
+      withUncachedCompiler(id, debug) { compiler =>
+        val results =
           for {
             searchFile <- filteredFiles
             if !isCancelled()
@@ -659,10 +659,9 @@ class PresentationCompilers(
                   .toList
               )
           }
-        }
-          .getOrElse(Nil)
-
-    Future.sequence(results).map(_.flatten)
+        Future.sequence(results).map(_.flatten)
+      }
+        .getOrElse(Future.successful(Nil))
   }
 
   def extractMethod(
@@ -1346,10 +1345,16 @@ class PresentationCompilers(
       f(key, default)
     }
 
+  /** Runs `f` with the cached presentation compiler of `targetId`, or with a fresh one if none is
+    * cached
+    *
+    * A fresh compiler is shut down once the `Future` returned by `f` completes (not when `f`
+    * returns, as `f` typically only starts requests on the compiler).
+    */
   private def withUncachedCompiler[T](
     targetId: b.BuildTargetIdentifier,
     debug: Boolean
-  )(f: PresentationCompiler => T): Option[T] =
+  )(f: PresentationCompiler => Future[T]): Option[Future[T]] =
     withKeyAndDefault(targetId, isCompletion = false, debug = debug) {
       case (key, getCompiler) =>
         val (out, shouldShutdown) = Option(jcache.get(key))
@@ -1358,9 +1363,12 @@ class PresentationCompilers(
         if (shouldShutdown)
           scribe.debug(s"starting uncached presentation compiler for $targetId")
         val compilerOpt = out.await
-        val result      = compilerOpt.map(f)
-        if (shouldShutdown) compilerOpt.foreach(_.shutdown())
-        result
+        compilerOpt.map { compiler =>
+          if (shouldShutdown)
+            PresentationCompilers.shutdownOnceDone(() => compiler.shutdown())(f(compiler))
+          else
+            f(compiler)
+        }
     }
 
   private def withPCAndAdjustLsp[T](
@@ -1647,6 +1655,21 @@ class PresentationCompilers(
 }
 
 object PresentationCompilers {
+
+  /** Runs `f`, then calls `shutdown` once the `Future` it returns completes (or right away if `f`
+    * throws)
+    */
+  private[pc] def shutdownOnceDone[T](shutdown: () => Unit)(f: => Future[T])(using
+    ec: ExecutionContext
+  ): Future[T] = {
+    val result =
+      try f
+      catch {
+        case NonFatal(e) =>
+          Future.failed(e)
+      }
+    result.andThen(_ => shutdown())
+  }
 
   sealed trait PresentationCompilerKey {
     def asString: String
