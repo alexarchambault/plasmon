@@ -29,6 +29,12 @@ Switch with "Plasmon: Switch to automatic mode" / "Plasmon: Switch to manual mod
 anything. The mode is kept in `.plasmon/mode.json`, so the server starts in the mode the workspace
 was left in. `plasmon code --auto` starts it in automatic mode (`--auto=false`: manual).
 
+## Tests
+
+`./mill -i editors.vscode.test` compiles and lints the extension, and runs the tests under
+`src/test` in a VSCode that `vscode-test` downloads (under `xvfb-run` on Linux without display).
+The end-to-end tests, driving code-server, are under `e2e` (see `e2e/README.md`).
+
 ## Release Notes
 
 ### 0.1.0

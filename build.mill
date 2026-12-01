@@ -1483,6 +1483,29 @@ object editors extends Module {
       PathRef(dest)
     }
 
+    /** Runs the tests under editors/vscode/src/test, in a VSCode that `vscode-test` downloads
+      *
+      * Also compiles and lints the extension (`pretest`). On Linux without display, runs VSCode
+      * under `xvfb-run`.
+      */
+    def test(args: String*) = Task.Command(exclusive = true) {
+      sources()
+      os.proc(pnpm, "install", "--frozen-lockfile")
+        .call(cwd = moduleDir, stdin = os.Inherit, stdout = os.Inherit)
+      val xvfb =
+        if (Properties.isLinux && !sys.env.contains("DISPLAY"))
+          findInPath("xvfb-run") match {
+            case Some(path) => Seq(path, "-a")
+            case None =>
+              System.err.println("No DISPLAY nor xvfb-run, VSCode may not start")
+              Nil
+          }
+        else Nil
+      os.proc(xvfb, pnpm, "test", args)
+        .call(cwd = moduleDir, stdin = os.InheritRaw, stdout = os.InheritRaw)
+      ()
+    }
+
     def userDataDir = Task(persistent = true) {
       val dir = Task.dest
       dir.toString // no PathRef, no need to look into what changed in that directory
