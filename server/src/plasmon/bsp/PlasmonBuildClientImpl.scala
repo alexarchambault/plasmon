@@ -290,7 +290,9 @@ class PlasmonBuildClientImpl(
   def didDelete(path: os.Path): Unit =
     diagnostics.didDelete(path)
   def diagnosticsFor(path: os.Path): Seq[l.Diagnostic] =
-    diagnostics.diagnostics.get(path).map(_.asScala.toSeq).getOrElse(Nil).map(_._2)
+    diagnosticsWithModuleFor(path).map(_._2)
+  def diagnosticsWithModuleFor(path: os.Path): Seq[(GlobalSymbolIndex.Module, l.Diagnostic)] =
+    diagnostics.diagnostics.get(path).map(_.asScala.toSeq).getOrElse(Nil)
   def pcDiagnosticsFor(path: os.Path): Seq[l.Diagnostic] =
     diagnostics.pcDiagnostics.get(path).getOrElse(Nil).map(_._2)
   def toFreshDiagnostic(
