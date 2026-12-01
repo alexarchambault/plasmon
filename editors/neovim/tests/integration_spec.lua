@@ -47,6 +47,34 @@ local function text_params(position)
   return { textDocument = { uri = vim.uri_from_bufnr(state.bufnr) }, position = position }
 end
 
+-- Workspace of the server the running test talks to
+local current_root ---@type string?
+
+-- How many lines of the server log to print when a test fails
+local log_lines = 1000
+
+on_failure(function()
+  local log = current_root and current_root .. "/.plasmon/log"
+  local f = log and io.open(log)
+  if not f then
+    io.stdout:write("        (no server log)\n")
+    return
+  end
+  local lines = {}
+  for line in f:lines() do
+    table.insert(lines, line)
+    if #lines > log_lines then
+      table.remove(lines, 1)
+    end
+  end
+  f:close()
+  io.stdout:write(("        last %d lines of %s:\n"):format(#lines, log))
+  for _, line in ipairs(lines) do
+    io.stdout:write("        | " .. line .. "\n")
+  end
+  io.stdout:flush()
+end)
+
 local function focus_main()
   vim.cmd("silent! only")
   vim.api.nvim_set_current_buf(state.bufnr)
@@ -58,6 +86,7 @@ describe("with a Plasmon server", function()
     h.capture_notifications()
 
     state.root = h.tmpdir()
+    current_root = state.root
     state.main = state.root .. "/Main.scala"
     h.write(state.main, main_content)
 
@@ -244,6 +273,7 @@ describe("with a Plasmon server", function()
       return nil
     end)
     local root = h.tmpdir()
+    current_root = root
     local main = root .. "/Main.scala"
     h.write(main, main_content)
 
