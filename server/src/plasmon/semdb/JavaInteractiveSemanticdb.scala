@@ -10,7 +10,13 @@ import plasmon.internal.Constants
 
 import java.io.{File, PrintWriter, StringWriter}
 import java.util.zip.{ZipException, ZipFile}
-import javax.tools.{Diagnostic, DiagnosticListener, JavaFileManager, JavaFileObject}
+import javax.tools.{
+  Diagnostic,
+  DiagnosticListener,
+  JavaFileManager,
+  JavaFileObject,
+  SimpleJavaFileObject
+}
 
 import scala.jdk.CollectionConverters.*
 import scala.meta.internal.semanticdb as s
@@ -28,6 +34,14 @@ trait JavaInteractiveSemanticdb {
 }
 
 object JavaInteractiveSemanticdb {
+
+  /** A Java source file with in-memory content, but the URI of its actual path (so that
+    * semanticdb-javac computes the right relative path for its output)
+    */
+  private final class InMemorySource(path: os.Path, content: String)
+      extends SimpleJavaFileObject(path.toNIO.toUri, JavaFileObject.Kind.SOURCE) {
+    override def getCharContent(ignoreEncodingErrors: Boolean): CharSequence = content
+  }
 
   private class NoopJavaInteractiveSemanticdb extends JavaInteractiveSemanticdb {
     override def textDocument(
@@ -101,6 +115,8 @@ object JavaInteractiveSemanticdb {
           .toList
           .flatMap(_.split(',').toList)
         val jigsawOptions = patchModuleFlags(source, workspace, source)
+        // With --patch-module, javac needs a file object backed by an actual file
+        val compilesOnDiskFile = jigsawOptions.nonEmpty
         val mainOptions =
           List(
             "-cp",
@@ -125,9 +141,15 @@ object JavaInteractiveSemanticdb {
         val fileManager = javaFileManager()
         val successOpt =
           try {
-            // JavacFileManager#getLocationForModule specifically tests that JavaFileObject is instanceof PathFileObject when using Patch-Module
-            // so can't use Metals SourceJavaFileObject
-            val javaFileObject = JavaMetalsCompiler.makeFileObject(source.toIO)
+            val javaFileObject =
+              if (compilesOnDiskFile)
+                // JavacFileManager#getLocationForModule specifically tests that JavaFileObject is instanceof PathFileObject when using Patch-Module
+                // so can't use an in-memory file object
+                JavaMetalsCompiler.makeFileObject(source.toIO)
+              else
+                // Compile the text we were passed (possibly unsaved editor content), rather than
+                // what's on disk, so that the SemanticDB matches the text and MD5 we stamp on it
+                new JavaInteractiveSemanticdb.InMemorySource(source, text)
 
             // We call COMPILER.getTask directly (rather than via classpathCompilationTask)
             // so we can pass a capturing DiagnosticListener. classpathCompilationTask hardcodes
@@ -193,10 +215,15 @@ object JavaInteractiveSemanticdb {
             s.TextDocument()
           }
 
+        // The text javac actually compiled: stamping anything else would make the SemanticDB
+        // positions look like they match that other text, and disable their adjustment
+        val compiledText =
+          if (compilesOnDiskFile) Try(os.read(source)).getOrElse(text)
+          else text
         val out = doc.copy(
           uri = source.subRelativeTo(workspace).toString,
-          text = text,
-          md5 = MD5.compute(text)
+          text = compiledText,
+          md5 = MD5.compute(compiledText)
         )
 
         os.remove.all(workDir)
