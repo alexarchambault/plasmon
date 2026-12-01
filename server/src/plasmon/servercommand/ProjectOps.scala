@@ -235,11 +235,9 @@ object ProjectOps {
       val targets0 =
         if (targets.isEmpty && (file.last.endsWith(".sc") || file.last.endsWith(".mill"))) {
 
-          val targetList = server.bspData.allWritableData.iterator
-            .filter(_.buildServerOpt.contains(server0.conn))
-            .flatMap(_.targetToWorkspace.keys)
-            .toList
-            .asJava
+          // All the targets of this build server, not only the ones already loaded in
+          // server.bspData (none are, when the user is looking for a module to load)
+          val targetList = workspaceBuildTargetsRes.getTargets.asScala.map(_.getId).asJava
 
           val wrappedSourcesRes =
             try
