@@ -52,7 +52,8 @@ object Browse extends caseapp.Command[BrowseOptions] {
           tls,
           inProcess,
           status,
-          focus
+          focus,
+          allowedHosts = options.allowedHost
         )
         val stop   = app.start()
         val scheme = if (tls.isDefined) "https" else "http"
@@ -123,10 +124,37 @@ private final class BrowseApp(
   tls: Option[SSLContext],
   inProcess: Server.InProcess,
   status: BrowseStatus = new BrowseStatus,
-  focus: os.Path => Unit = _ => ()
+  focus: os.Path => Unit = _ => (),
+  allowedHosts: Seq[String] = Nil,
+  val token: String = BrowseApp.newToken()
 ) extends cask.MainRoutes {
 
   override def debugMode = false
+
+  /** Whether the `Host` header of a request is one we answer to
+    *
+    * Otherwise, a site could have its host name resolve to the address we listen on (DNS
+    * rebinding), and have browsers send us requests as if they were from the same origin as its
+    * page, reading the page (and its token) and the API responses.
+    */
+  private def hostAllowed(request: cask.Request): Boolean =
+    Option(request.exchange.getRequestHeaders.getFirst("Host")).forall { header =>
+      BrowseApp.hostAllowed(header, host +: allowedHosts)
+    }
+
+  /** Whether an API request comes with the page's token
+    *
+    * The page sends it in a header of its own, that browsers only let other sites send if we say so
+    * in a CORS pre-flight request (which we don't answer). That way, other sites can't have
+    * browsers send us requests, that'd start build tools, compilations, etc. (CSRF).
+    */
+  private def hasToken(request: cask.Request): Boolean =
+    Option(request.exchange.getRequestHeaders.getFirst(BrowsePage.tokenHeader)).exists { value =>
+      java.security.MessageDigest.isEqual(
+        value.getBytes(StandardCharsets.UTF_8),
+        token.getBytes(StandardCharsets.UTF_8)
+      )
+    }
 
   // A single route for every path, so that this works behind proxies that keep a path
   // prefix (`/some/prefix/index.html`, `/some/prefix/api/tree`, …) as well as ones that strip it.
@@ -143,7 +171,14 @@ private final class BrowseApp(
         line <- param("line").flatMap(_.toIntOption)
         col  <- param("col").flatMap(_.toIntOption)
       } yield (file, line, col)
-    if (path.endsWith("/api/tree")) tree(param("path").getOrElse(""))
+    if (!hostAllowed(request))
+      cask.Response(
+        "Host not allowed: pass it to 'plasmon browse' with --allowed-host to accept it",
+        statusCode = 403
+      )
+    else if (path.split('/').dropRight(1).lastOption.contains("api") && !hasToken(request))
+      cask.Response("Missing or invalid token", statusCode = 403)
+    else if (path.endsWith("/api/tree")) tree(param("path").getOrElse(""))
     else if (path.endsWith("/api/file")) file(param("path").getOrElse(""))
     else if (path.endsWith("/api/status"))
       json(status.await(
@@ -297,7 +332,7 @@ private final class BrowseApp(
       .filter(_.startsWith(root))
 
   private lazy val page =
-    BrowsePage.render(Option(root.getFileName).fold(root.toString)(_.toString))
+    BrowsePage.render(Option(root.getFileName).fold(root.toString)(_.toString), token)
 
   /** Starts the web server, returns what stops it */
   def start(): () => Unit = {
@@ -319,6 +354,43 @@ private final class BrowseApp(
 
 private object BrowseApp {
   private val maxFileSize = 10L * 1024 * 1024
+
+  /** A random token, that the page sends along with its API requests */
+  def newToken(): String = {
+    val bytes = new Array[Byte](32)
+    new java.security.SecureRandom().nextBytes(bytes)
+    Base64.getUrlEncoder.withoutPadding().encodeToString(bytes)
+  }
+
+  private val ipv4 = "\\d{1,3}(\\.\\d{1,3}){3}".r
+  private val ipv6 = "\\[[0-9a-f:.]+\\]".r
+
+  /** The host name in `value`, the value of a `Host` header (or a host name, with or without port),
+    * in lower case
+    */
+  private def hostName(value: String): String = {
+    val value0 = value.trim.toLowerCase(java.util.Locale.ROOT)
+    if (value0.startsWith("[")) value0.indexOf(']') match {
+      case -1  => value0
+      case idx => value0.take(idx + 1)
+    }
+    else value0.takeWhile(_ != ':')
+  }
+
+  /** Whether `hostHeader`, the value of a `Host` header, is one we answer to
+    *
+    * IP addresses (that DNS rebinding can't be about), `localhost` and its sub-domains (that
+    * browsers resolve to loopback addresses on their own), and the host names in `allowed` (`*`
+    * accepting any) are.
+    */
+  def hostAllowed(hostHeader: String, allowed: Seq[String]): Boolean = {
+    val name = hostName(hostHeader)
+    ipv4.matches(name) ||
+    ipv6.matches(name) ||
+    name == "localhost" ||
+    name.endsWith(".localhost") ||
+    allowed.exists(entry => entry.trim == "*" || hostName(entry) == name)
+  }
 
   /** The names among `names`, entries of `dir`, that Git ignores (and `.git` itself)
     *

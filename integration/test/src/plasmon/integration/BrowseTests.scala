@@ -83,11 +83,15 @@ class BrowseTests extends PlasmonSuite {
 
         try {
           val http = HttpClient.newHttpClient()
-          def get(pathAndQuery: String): HttpResponse[String] =
-            http.send(
-              HttpRequest.newBuilder(URI.create(s"http://127.0.0.1:$port$pathAndQuery")).build(),
-              HttpResponse.BodyHandlers.ofString()
-            )
+          // The token of the page, that the API wants, like the page sends it
+          var token = Option.empty[String]
+          def get(pathAndQuery: String): HttpResponse[String] = {
+            val builder =
+              HttpRequest.newBuilder(URI.create(s"http://127.0.0.1:$port$pathAndQuery"))
+            for (value <- token)
+              builder.header("X-Plasmon-Browse-Token", value)
+            http.send(builder.build(), HttpResponse.BodyHandlers.ofString())
+          }
           def json(pathAndQuery: String): ujson.Value = {
             val res = get(pathAndQuery)
             if (res.statusCode() != 200)
@@ -111,6 +115,13 @@ class BrowseTests extends PlasmonSuite {
           }
           expect(page.get.statusCode() == 200)
           expect(page.get.body().contains(s"<title>${workspace.last}</title>"))
+          token = "data-token=\"([^\"]+)\"".r.findFirstMatchIn(page.get.body()).map(_.group(1))
+          expect(token.nonEmpty)
+          expect(get("/api/tree?path=").statusCode() == 200)
+          expect(http.send(
+            HttpRequest.newBuilder(URI.create(s"http://127.0.0.1:$port/api/tree?path=")).build(),
+            HttpResponse.BodyHandlers.ofString()
+          ).statusCode() == 403)
 
           val tree = json("/api/tree?path=").arr.map(_("name").str).toSet
           expect(tree.contains("Foo.scala"))
