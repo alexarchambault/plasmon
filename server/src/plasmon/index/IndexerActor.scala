@@ -624,7 +624,8 @@ class IndexerActor(
     for {
       _    <- deIndexDocFuture
       data <- futureData
-      _ = {
+      _ = if (!shouldStop0)
+        // When interrupted, the index run is discarded: don't add its partial results
         for ((source, symbols, methodSymbols, topLevelSymbols) <- data.flatten) {
           for (tl <- topLevelSymbols)
             server.symbolIndex.addToplevelSymbol(
@@ -637,7 +638,6 @@ class IndexerActor(
 
           server.symbolSearchIndex.didChange(source, symbols, methodSymbols)
         }
-      }
     } yield ()
   }
 
