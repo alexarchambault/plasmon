@@ -10,10 +10,16 @@ final class EditorState(
   val fingerprints: MutableMd5Fingerprints,
   val trees: Trees
 ) {
-  def updateFocusedDocument(path: os.Path, onDisk: String, inEditor: String): Unit = {
+
+  /** @param onDisk
+    *   the file content on disk, or `None` if the file doesn't exist there yet (a file the editor
+    *   just created, not saved yet)
+    */
+  def updateFocusedDocument(path: os.Path, onDisk: Option[String], inEditor: String): Unit = {
     focusedDocument = Some(path)
     // Update md5 fingerprint from file contents on disk
-    fingerprints.add(path, onDisk)
+    for (text <- onDisk)
+      fingerprints.add(path, text)
     // Update in-memory buffer contents from LSP client
     buffers.put(path, inEditor)
   }
