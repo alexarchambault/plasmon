@@ -3,6 +3,7 @@
 package plasmon.pc
 
 import ch.epfl.scala.bsp4j as b
+import plasmon.PlasmonEnrichments.*
 import plasmon.ide.Buffers
 import plasmon.index.BspData
 
@@ -14,6 +15,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import scala.jdk.CollectionConverters.*
 import scala.meta.internal.metals.CompilerVirtualFileParams
 import scala.meta.pc.VirtualFileParams
+import scala.util.Try
 
 private class BuildTargetOutlineFilesProvider(
   bspData: BspData,
@@ -44,10 +46,9 @@ private class BuildTargetOutlineFilesProvider(
   def outlineFiles(): Option[OutlineFiles] =
     if (!wasSuccessfullyCompiled.get() && !wasAllOutlined.getAndSet(true)) {
       // initial outline compilation that is a substitute for build server compilation
-      val allFiles =
-        bspData
-          .buildTargetSources(id)
-          .flatMap(os.walk(_))
+      val allFiles = BuildTargetOutlineFilesProvider.scalaSourceFiles(
+        bspData.buildTargetSources(id)
+      )
 
       if (allFiles.size > BuildTargetOutlineFilesProvider.maxOutlineFiles)
         // too many files to outline using pc
@@ -75,11 +76,30 @@ private class BuildTargetOutlineFilesProvider(
       }
 
   private def toVirtualFileParams(path: os.Path): Option[VirtualFileParams] =
-    buffers.get(path).orElse(Option.when(os.exists(path))(os.read(path))).map { text =>
-      CompilerVirtualFileParams(path.toNIO.toUri, text)
-    }
+    buffers.get(path)
+      .orElse {
+        if (os.isFile(path)) Try(os.read(path)).toOption
+        else None
+      }
+      .map { text =>
+        CompilerVirtualFileParams(path.toNIO.toUri, text)
+      }
 }
 
 private object BuildTargetOutlineFilesProvider {
   private def maxOutlineFiles = 300
+
+  /** Scala source files under the passed source items
+    *
+    * Source items can be directories (walked recursively) or single files. Missing ones are
+    * ignored.
+    */
+  def scalaSourceFiles(sourceItems: Iterable[os.Path]): Seq[os.Path] =
+    sourceItems.toVector.distinct.flatMap { item =>
+      if (os.isDir(item))
+        Try(os.walk(item, skip = p => !os.isDir(p) && !p.last.isScala).filter(os.isFile))
+          .getOrElse(Nil)
+      else if (os.isFile(item) && item.last.isScala) Seq(item)
+      else Nil
+    }.distinct
 }
