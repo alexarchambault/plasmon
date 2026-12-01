@@ -454,23 +454,25 @@ final class BspData(
     isMill: Boolean,
     pathOpt: Option[os.Path]
   ): Option[Dialect] = {
-    val targetId = module match {
-      case t: GlobalSymbolIndex.BuildTarget => new b.BuildTargetIdentifier(t.targetId)
-      case _: GlobalSymbolIndex.Standalone  => ???
+    // Standalone modules have no build target, hence no Scala version to get a dialect from
+    val targetIdOpt = module match {
+      case t: GlobalSymbolIndex.BuildTarget => Some(new b.BuildTargetIdentifier(t.targetId))
+      case _: GlobalSymbolIndex.Standalone  => None
     }
+    def targetDialect: Option[Dialect] =
+      for {
+        targetId <- targetIdOpt
+        path     <- pathOpt
+        dialect  <- dialectFromBuildTarget(targetId, path)
+      } yield dialect
     Option(extension) match {
       case _ if isMill =>
-        pathOpt
-          .flatMap(dialectFromBuildTarget(targetId, _))
-          .map(BspData.dialectWithTopLevelTermsAndStatements)
+        targetDialect.map(BspData.dialectWithTopLevelTermsAndStatements)
       case Some("scala") =>
-        pathOpt
-          .flatMap(dialectFromBuildTarget(targetId, _))
+        targetDialect
       case Some("sbt") => Some(dialects.Sbt)
       case Some("sc") =>
-        pathOpt
-          .flatMap(dialectFromBuildTarget(targetId, _))
-          .map(BspData.dialectWithTopLevelTerms)
+        targetDialect.map(BspData.dialectWithTopLevelTerms)
       case _ =>
         None
     }
