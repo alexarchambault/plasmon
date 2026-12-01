@@ -162,17 +162,13 @@ class Status(
                     PresentationCompilers.PresentationCompilerKey.ScalaBuildTarget(id),
                     Some(Left(_))
                   ) =>
-                Some(s"java-presentation-compiler-$id")
+                // same id as the logger created by javaUserLoggerMaker in Server
+                Some(s"java-presentation-compiler-${id.getUri}")
               case (
-                    PresentationCompilers.PresentationCompilerKey.JavaBuildTarget(_),
-                    Some(Right(_))
+                    PresentationCompilers.PresentationCompilerKey.JavaBuildTarget(id),
+                    Some(_)
                   ) =>
-                ???
-              case (
-                    PresentationCompilers.PresentationCompilerKey.JavaBuildTarget(_),
-                    Some(Left(_))
-                  ) =>
-                ???
+                Some(s"java-presentation-compiler-${id.getUri}")
               case (_, None) =>
                 None
             }
