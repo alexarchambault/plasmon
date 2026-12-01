@@ -6,7 +6,8 @@ import com.github.plokhotnyuk.jsoniter_scala.core.JsonValueCodec
 import com.github.plokhotnyuk.jsoniter_scala.macros.JsonCodecMaker
 import plasmon.PlasmonEnrichments.*
 
-import java.nio.charset.Charset
+import java.nio.charset.{Charset, StandardCharsets}
+import java.nio.file.NoSuchFileException
 import java.util.concurrent.{ConcurrentHashMap, ConcurrentLinkedQueue}
 
 import scala.meta.internal.jdk.CollectionConverters.*
@@ -41,14 +42,18 @@ final class MutableMd5Fingerprints extends Md5Fingerprints {
   private def add(
     path: os.Path,
     fingerprint: Fingerprint
-  ): Unit =
-    fingerprints
-      .computeIfAbsent(path, _ => new ConcurrentLinkedQueue)
-      .add(fingerprint)
+  ): Unit = {
+    val prints = fingerprints.computeIfAbsent(path, _ => new ConcurrentLinkedQueue)
+    prints.add(fingerprint)
+    // Only keep the most recent snapshots, so that the history of files
+    // whose semanticdb is never looked up doesn't grow forever
+    while (prints.size() > MutableMd5Fingerprints.maxFingerprintsPerFile)
+      prints.poll()
+  }
 
   override def lookupText(path: AbsolutePath, md5: String): Option[String] = {
     val currentLookup = for {
-      prints      <- Option(fingerprints.get(path))
+      prints      <- Option(fingerprints.get(path.toOs))
       fingerprint <- prints.asScala.find(_.md5 == md5)
     } yield {
       // clear older fingerprints that no longer correspond to the semanticDB hash
@@ -58,13 +63,11 @@ final class MutableMd5Fingerprints extends Md5Fingerprints {
     }
 
     currentLookup.orElse {
-      val text       = os.read(path.toOs)
-      val currentMD5 = MD5.compute(text)
-      if (md5 == currentMD5) {
-        add(path.toOs, text, Some(md5))
-        Some(text)
+      MutableMd5Fingerprints.readIfExists(path.toOs).filter(MD5.compute(_) == md5).map {
+        text =>
+          add(path.toOs, text, Some(md5))
+          text
       }
-      else None
     }
   }
 
@@ -72,14 +75,10 @@ final class MutableMd5Fingerprints extends Md5Fingerprints {
     path: AbsolutePath,
     soughtMd5: String,
     charset: Charset
-  ): Option[String] = {
-    val text = os.read(path.toOs, charset)
-    val md5  = MD5.compute(text)
-    if (soughtMd5 == md5)
-      Some(text)
-    else
-      lookupText(path, soughtMd5)
-  }
+  ): Option[String] =
+    MutableMd5Fingerprints.readIfExists(path.toOs, charset)
+      .filter(MD5.compute(_) == soughtMd5)
+      .orElse(lookupText(path, soughtMd5))
 
   override def toString: String = s"Md5FingerprintProvider($fingerprints)"
 
@@ -93,6 +92,19 @@ final class MutableMd5Fingerprints extends Md5Fingerprints {
 }
 
 object MutableMd5Fingerprints {
+
+  /** Maximum number of snapshots kept per file */
+  private[ide] val maxFingerprintsPerFile = 16
+
+  private def readIfExists(
+    path: os.Path,
+    charset: Charset = StandardCharsets.UTF_8
+  ): Option[String] =
+    try Some(os.read(path, charset))
+    catch {
+      case _: NoSuchFileException => None
+    }
+
   final case class AsJson(
     fingerprints: Map[String, Seq[Fingerprint]]
   )
