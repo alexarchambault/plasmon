@@ -241,6 +241,9 @@ class PlasmonBuildClientImpl(
 
     scribe.info("build/taskFinish: " + pprint.apply(params))
 
+    // Diagnostics of the last file of a compilation may still be buffered
+    diagnostics.onFinishCompile()
+
     openTasks.remove(params.getTaskId.getId)
     taskDone(params.getTaskId.getId, params.getMessage)
 
