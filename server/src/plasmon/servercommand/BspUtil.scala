@@ -26,7 +26,6 @@ import plasmon.bsp.{
   BuildServerProcess,
   BuildTool,
   LoggingPlasmonBuildServer,
-  PlasmonBuildClient,
   PlasmonBuildClientImpl,
   PlasmonBuildServer,
   ReplayArtifacts,
@@ -493,47 +492,6 @@ object BspUtil {
           logger
         )
     }
-  }
-
-  def bspServerFromBspFile(
-    bspFile: os.Path,
-    workspace: os.Path,
-    log: String => Unit,
-    buildClient: () => PlasmonBuildClientImpl,
-    languageClient: PlasmonLanguageClient,
-    buildToolId: String,
-    buildToolName: String,
-    bspPool: ExecutorService,
-    logger: Logger,
-    outputLogger: Logger,
-    logJsonrpcInput: Boolean
-  ): (
-    BuildServerProcess.Process,
-    PlasmonBuildServer,
-    b.InitializeBuildResult,
-    l.jsonrpc.RemoteEndpoint,
-    PlasmonBuildClient
-  ) = {
-    val content =
-      try readFromArray(os.read.bytes(bspFile))(using BspFile.codec)
-      catch {
-        case e: JsonReaderException =>
-          throw new Exception(e)
-      }
-    bspServerFromCommand(
-      content.argv,
-      workspace,
-      log,
-      buildClient,
-      languageClient,
-      buildToolId,
-      buildToolName,
-      bspPool,
-      extraEnv = ???,
-      logger,
-      outputLogger,
-      logJsonrpcInput
-    )
   }
 
   def bspServerFromCommand(
