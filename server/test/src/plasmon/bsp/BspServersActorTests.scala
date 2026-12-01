@@ -1,20 +1,28 @@
 package plasmon.bsp
 
 import ch.epfl.scala.bsp4j as b
-import plasmon.Logger
+import plasmon.{Logger, TestLogger}
+import plasmon.ide.Buffers
 import plasmon.languageclient.{PlasmonLanguageClient, PlasmonNoopLanguageClient}
 
 import java.lang.reflect.{InvocationHandler, Method, Proxy}
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.atomic.AtomicInteger
+import java.nio.channels.SocketChannel
+import java.util.concurrent.{CompletableFuture, TimeUnit}
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger}
+
+import scala.concurrent.ExecutionContext
+import scala.util.Try
 
 class BspServersActorTests extends munit.FunSuite {
 
   private val workspace = os.Path("/workspace")
 
-  /** Counts the shutdown requests it receives, answers nothing else */
-  private final class FakeBuildServer {
+  /** Counts the shutdown requests it receives (and never answers them if `hangOnShutdown`), records
+    * `build/exit`, answers nothing else
+    */
+  private final class FakeBuildServer(hangOnShutdown: Boolean = false) {
     val shutdownCount = new AtomicInteger
+    val exitCalled    = new AtomicBoolean
     val server: PlasmonBuildServer =
       Proxy.newProxyInstance(
         classOf[PlasmonBuildServer].getClassLoader,
@@ -24,12 +32,15 @@ class BspServersActorTests extends munit.FunSuite {
             method.getName match {
               case "buildShutdown" =>
                 shutdownCount.incrementAndGet()
-                CompletableFuture.completedFuture[Object](null)
-              case "onBuildExit" => null
-              case "hashCode"    => Integer.valueOf(System.identityHashCode(proxy))
-              case "equals"      => java.lang.Boolean.valueOf(proxy eq args(0))
-              case "toString"    => "FakeBuildServer"
-              case other         => throw new UnsupportedOperationException(other)
+                if (hangOnShutdown) new CompletableFuture[Object]
+                else CompletableFuture.completedFuture[Object](null)
+              case "onBuildExit" =>
+                exitCalled.set(true)
+                null
+              case "hashCode" => Integer.valueOf(System.identityHashCode(proxy))
+              case "equals"   => java.lang.Boolean.valueOf(proxy eq args(0))
+              case "toString" => "FakeBuildServer"
+              case other      => throw new UnsupportedOperationException(other)
             }
         }
       ).asInstanceOf[PlasmonBuildServer]
@@ -173,4 +184,54 @@ class BspServersActorTests extends munit.FunSuite {
     for (fake <- fakes)
       assertEquals(fake.shutdownCount.get(), 1)
   }
+
+  for (hard <- Seq(false, true))
+    test(s"remove a connection whose server doesn't answer shutdown (hard: $hard)") {
+      val ctx: castor.Context =
+        new castor.Context.Simple(ExecutionContext.global, _.printStackTrace())
+      val actor = new BspServersActor(FakeServer)(using ctx)
+      try {
+        val info        = BuildServerInfo.Bloop(workspace)
+        val buildTool   = BuildTool.Bloop(workspace)
+        val buildServer = new FakeBuildServer(hangOnShutdown = true)
+        // closing it closes this channel
+        val channel = SocketChannel.open()
+        val proc    = BuildServerProcess.Socket(workspace / "bsp.sock", channel)
+        val conn = BspConnection(
+          params = new b.InitializeBuildResult(
+            "fake",
+            "0.1.0",
+            b.Bsp4j.PROTOCOL_VERSION,
+            new b.BuildServerCapabilities
+          ),
+          launcher = BuildServerLauncher(info, "Fake", None),
+          conn = buildServer.server,
+          proc = proc,
+          remoteEndpoint = None,
+          client = new PlasmonBuildClientImpl(
+            PlasmonNoopLanguageClient,
+            Buffers(),
+            null,
+            _ => (),
+            "fake",
+            "Fake"
+          ),
+          logger = TestLogger
+        )
+        assertEquals(actor.add(buildTool, Seq(conn)), Right(()))
+
+        val done = new CompletableFuture[Try[Option[BuildTool]]]
+        actor.send(BspServersActor.Message.Remove(info, hard, res => done.complete(res)))
+        val res = done.get(30L, TimeUnit.SECONDS)
+
+        assertEquals(res.get, Some(buildTool))
+        assertEquals(buildServer.shutdownCount.get(), 1)
+        assert(buildServer.exitCalled.get(), "build/exit not sent")
+        assert(!channel.isOpen, "build server process not closed")
+        assert(actor.connections.isEmpty)
+        assert(actor.byWorkspaceAndName.isEmpty)
+        assert(actor.byInfo.isEmpty)
+      }
+      finally actor.close()
+    }
 }
