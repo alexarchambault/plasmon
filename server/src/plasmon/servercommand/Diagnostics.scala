@@ -17,13 +17,14 @@ final case class Diagnostics(
     for (strPath <- args.all) {
       val path = os.Path(strPath, server.workingDir)
       val allDiags = server.bspData.buildClients().flatMap { buildClient =>
-        val diags = buildClient.diagnosticsFor(path)
+        val diags = buildClient.diagnosticsWithModuleFor(path)
         if (options.adjust)
-          diags.flatMap { diag =>
-            buildClient.toFreshDiagnostic(???, path, diag).toSeq
+          diags.flatMap {
+            case (module, diag) =>
+              buildClient.toFreshDiagnostic(module, path, diag).toSeq
           }
         else
-          diags
+          diags.map(_._2)
       }
 
       if (allDiags.isEmpty)

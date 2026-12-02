@@ -365,8 +365,7 @@ object BuildTool {
     lazy val id = {
       val sum = {
         val md = MessageDigest.getInstance("SHA-1")
-        md.digest(writeToArray(ConnectionInfoJson(info)))
-        new BigInteger(1, md.digest()).toString(16)
+        new BigInteger(1, md.digest(writeToArray(ConnectionInfoJson(info)))).toString(16)
       }
       s"${Bsp.id}-${info.id}-$sum"
     }

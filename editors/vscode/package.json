@@ -21,16 +21,22 @@
     "workspaceContains:.scala-build"
   ],
   "main": "./out/extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "Plasmon runs build tools, that run code of the workspace."
+    }
+  },
   "contributes": {
     "configuration": {
       "type": "object",
       "title": "Plasmon",
       "properties": {
         "plasmon.binary": {
-          "scope": "resource",
+          "scope": "machine",
           "type": "string",
           "default": "",
-          "description": "Plasmon binary path (optional)"
+          "description": "Plasmon binary path (optional). Can only be set in user settings, not in workspace ones."
         },
         "plasmon.sourcepath": {
           "scope": "resource",

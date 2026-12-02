@@ -34,72 +34,120 @@ final class Compilations(
     new mutable.HashMap[b.BuildServer, (Compilation, CompletableFuture[b.CompileResult])]
   private val queueLock = new Object
 
-  private def checkQueue(): Unit = queueLock.synchronized {
-    def toProcess(): Iterator[(b.BuildServer, mutable.Queue[Compilation])] =
+  /** Starts the queued compilations of the build servers that aren't compiling anything
+    *
+    * Compilations to start are picked (and marked as running) with queueLock held, but the compile
+    * requests are sent without it: sending them may block, or run synchronously (when replaying
+    * recorded BSP data, say).
+    */
+  private def checkQueue(): Unit = {
+    val toStart = queueLock.synchronized {
+      for ((_, queue) <- queues)
+        queue.dequeueAll(_.promise.isCompleted)
       queues
         .iterator
         .filter {
+          case (buildServer, _) =>
+            !running.contains(buildServer)
+        }
+        .flatMap {
           case (buildServer, queue) =>
-            queue.exists(!_.promise.isCompleted) && !running.contains(buildServer)
-        }
-    def needsCleanUp(): Boolean =
-      queues
-        .iterator
-        .exists {
-          case (_, queue) =>
-            queue.exists(_.promise.isCompleted)
-        }
-    if (toProcess().nonEmpty)
-      for {
-        (buildServer, queue) <- toProcess().toVector
-        _ = queue.dequeueAll(_.promise.isCompleted)
-        elem <- queue.dequeueFirst(!_.promise.isCompleted)
-      } {
-        onStartCompilation()
-        val params = new b.CompileParams(elem.targets.asJava)
-        if (bestEffortEnabled)
-          params.setArguments(Seq("--best-effort").asJava)
-        val f         = buildServer.buildTargetCompile(params)
-        val startTime = OffsetDateTime.now()
-        for (target <- elem.targets)
-          updateLatestCompilations(target, startTime)
-        running.put(buildServer, (elem, f))
-        f.whenComplete { (compileRes, ex) =>
-          // Anything thrown from here would be lost, and would leave the queue stuck
-          val res =
-            try {
-              val endTime         = OffsetDateTime.now()
-              val updatedValueOpt = Option(compileRes).map(PastCompilation(startTime, endTime, _))
-              for (target <- elem.targets)
-                updateLatestCompilationsDone(target, updatedValueOpt)
-              if (ex == null)
-                afterSuccessfulCompilation(elem.targets)
-              if (ex == null) Success(compileRes) else Failure(ex)
+            queue.dequeueFirst(!_.promise.isCompleted).map { elem =>
+              // Stands for the compile request until it's sent. Cancelling it (from cancelAll)
+              // cancels the compile request.
+              val compileFuture = new CompletableFuture[b.CompileResult]
+              running.put(buildServer, (elem, compileFuture))
+              (buildServer, queue, elem, compileFuture)
             }
-            catch {
-              case NonFatal(e) =>
-                scribe.error(s"Error after compiling ${elem.targets.map(_.getUri)}", e)
-                Failure(e)
-            }
-          try
-            queueLock.synchronized {
-              try {
-                elem.promise.tryComplete(res)
-                for (elem0 <- queue if !elem0.promise.isCompleted && elem0.targets == elem.targets)
-                  elem0.promise.tryComplete(res)
-              }
-              finally
-                // cancelAll may have removed us already, and another compilation may have
-                // started since then
-                if (running.get(buildServer).exists(_._2 eq f))
-                  running -= buildServer
-            }
-          finally checkQueue() // FIXME Run that on a specific thread pool instead?
         }
+        .toVector
+    }
+    for ((buildServer, queue, elem, compileFuture) <- toStart)
+      startCompilation(buildServer, queue, elem, compileFuture)
+  }
+
+  private def startCompilation(
+    buildServer: b.BuildServer,
+    queue: mutable.Queue[Compilation],
+    elem: Compilation,
+    compileFuture: CompletableFuture[b.CompileResult]
+  ): Unit = {
+    try onStartCompilation()
+    catch {
+      case NonFatal(e) =>
+        scribe.error("Error running start compilation hook", e)
+    }
+    val startTime = OffsetDateTime.now()
+    for (target <- elem.targets)
+      updateLatestCompilations(target, startTime)
+    try {
+      val params = new b.CompileParams(elem.targets.asJava)
+      if (bestEffortEnabled)
+        params.setArguments(Seq("--best-effort").asJava)
+      val f = buildServer.buildTargetCompile(params)
+      f.whenComplete { (compileRes, ex) =>
+        if (ex == null) compileFuture.complete(compileRes)
+        else compileFuture.completeExceptionally(ex)
       }
-    else if (needsCleanUp())
-      for ((_, queue) <- queues)
-        queue.dequeueAll(_.promise.isCompleted)
+      // Run right away if cancelAll cancelled compileFuture while the request was being sent
+      compileFuture.whenComplete { (_, _) =>
+        if (compileFuture.isCancelled)
+          f.cancel(true)
+      }
+    }
+    catch {
+      case NonFatal(e) =>
+        scribe.error(s"Error sending compile request for ${elem.targets.map(_.getUri)}", e)
+        compileFuture.completeExceptionally(e)
+    }
+    // Run asynchronously, so that this never runs on the thread of the caller of checkQueue (when
+    // compileFuture is already completed), nor recursively calls checkQueue
+    compileFuture.whenCompleteAsync(
+      (compileRes, ex) =>
+        onCompilationDone(buildServer, queue, elem, compileFuture, startTime, compileRes, ex),
+      (r: Runnable) => ec.execute(r)
+    )
+  }
+
+  private def onCompilationDone(
+    buildServer: b.BuildServer,
+    queue: mutable.Queue[Compilation],
+    elem: Compilation,
+    compileFuture: CompletableFuture[b.CompileResult],
+    startTime: OffsetDateTime,
+    compileRes: b.CompileResult,
+    ex: Throwable
+  ): Unit = {
+    // Anything thrown from here would be lost, and would leave the queue stuck
+    val res =
+      try {
+        val endTime         = OffsetDateTime.now()
+        val updatedValueOpt = Option(compileRes).map(PastCompilation(startTime, endTime, _))
+        for (target <- elem.targets)
+          updateLatestCompilationsDone(target, updatedValueOpt)
+        if (ex == null)
+          afterSuccessfulCompilation(elem.targets)
+        if (ex == null) Success(compileRes) else Failure(ex)
+      }
+      catch {
+        case NonFatal(e) =>
+          scribe.error(s"Error after compiling ${elem.targets.map(_.getUri)}", e)
+          Failure(e)
+      }
+    try
+      queueLock.synchronized {
+        try {
+          elem.promise.tryComplete(res)
+          for (elem0 <- queue if !elem0.promise.isCompleted && elem0.targets == elem.targets)
+            elem0.promise.tryComplete(res)
+        }
+        finally
+          // cancelAll may have removed us already, and another compilation may have
+          // started since then
+          if (running.get(buildServer).exists(_._2 eq compileFuture))
+            running -= buildServer
+      }
+    finally checkQueue()
   }
 
   val latestCompilations = TrieMap.empty[

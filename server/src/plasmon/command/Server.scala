@@ -1,6 +1,12 @@
 package plasmon.command
 
 import caseapp.core.RemainingArgs
+import com.github.plokhotnyuk.jsoniter_scala.core.{
+  JsonReaderException,
+  JsonValueCodec,
+  readFromString
+}
+import com.github.plokhotnyuk.jsoniter_scala.macros.JsonCodecMaker
 import com.google.gson.{JsonArray, JsonDeserializer}
 import org.eclipse.lsp4j as l
 import org.eclipse.lsp4j.jsonrpc.Launcher
@@ -59,7 +65,6 @@ object Server extends caseapp.Command[ServerOptions] {
     Index,
     Inspect,
     Repl,
-    ReplStop,
     BspAdd,
     BspBuildTargets,
     BspClean,
@@ -85,10 +90,36 @@ object Server extends caseapp.Command[ServerOptions] {
     ModuleLoad,
     ModuleLoadAll,
     RefreshStatus,
-    Reload,
     ShowIndex,
     Withdraw
   )
+
+  private lazy val stringSeqCodec: JsonValueCodec[Seq[String]] = JsonCodecMaker.make
+
+  /** The Scala CLI command, from the value of `--scala-cli`: either a single executable, or a JSON
+    * array of strings for a command with arguments (like `["java", "-jar", "scala-cli.jar"]`)
+    */
+  def scalaCliCommand(optionValue: Option[String]): Seq[String] =
+    optionValue match {
+      case None =>
+        if (Properties.isWin) Seq("scala-cli.exe")
+        else Seq("scala-cli")
+      case Some(value) if value.trim.startsWith("[") =>
+        val command =
+          try readFromString(value)(using stringSeqCodec)
+          catch {
+            case e: JsonReaderException =>
+              throw new IllegalArgumentException(
+                s"Malformed --scala-cli value $value (expected a JSON array of strings)",
+                e
+              )
+          }
+        if (command.isEmpty)
+          throw new IllegalArgumentException("Empty --scala-cli command")
+        command
+      case Some(value) =>
+        Seq(value)
+    }
 
   /** Sends logs to stderr, or to `logToFileOpt`, and their lines to `onLogLine` too */
   def initLogging(
@@ -344,18 +375,7 @@ object Server extends caseapp.Command[ServerOptions] {
       val tools = BuildTool.Tools(
         javaHome = javaHome,
         tools = Map(
-          "scala-cli" -> {
-            options.scalaCli match {
-              case None =>
-                if (Properties.isWin) Seq("scala-cli.exe")
-                else Seq("scala-cli")
-              case Some(value) if value.startsWith("[") =>
-                // TODO Parse as JSON array
-                ???
-              case Some(value) =>
-                Seq(value)
-            }
-          }
+          "scala-cli" -> scalaCliCommand(options.scalaCli)
         )
       )
 

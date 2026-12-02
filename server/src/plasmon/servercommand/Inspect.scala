@@ -61,27 +61,34 @@ final case class Inspect(
           .map {
             case (key: PresentationCompilers.PresentationCompilerKey.ScalaBuildTarget, c) =>
               (key.id.getUri, c)
-            case (_: PresentationCompilers.PresentationCompilerKey.JavaBuildTarget, _) =>
-              ???
+            case (key: PresentationCompilers.PresentationCompilerKey.JavaBuildTarget, c) =>
+              (s"${key.id.getUri} (Java)", c)
           }
           .sortBy(_._1)
         for ((key, compiler) <- presentationCompilers) {
-          val isLoaded = if (??? /*compiler.isLoaded()*/ ) "loaded" else "not loaded"
-          val sv       = ??? : String // compiler.scalaVersion()
-          val msg      = s"$key ($sv, $isLoaded)"
+          val isLoaded = if (compiler.compilerOpt.isDefined) "loaded" else "not loaded"
+          val lang = compiler match {
+            case c: PresentationCompilers.ScalaLazyCompiler => s"Scala ${c.scalaVersion}"
+            case _: PresentationCompilers.JavaLazyCompiler  => "Java"
+            case _                                          => "unknown"
+          }
+          val msg = s"$key ($lang, $isLoaded)"
           val extra =
             if (options.verbose) System.lineSeparator() + pprint.apply(compiler).render
             else ""
           printLine(msg + extra)
 
           if (options.compilations)
-            ???
-          // val runningOpt = compiler.compilerAccess.jobs.runningJob()
-          // val queue      = compiler.compilerAccess.jobs.jobQueue()
-          // for (job <- runningOpt)
-          //   printLine(s"  ${job.name} ${job.uri} (running)")
-          // for (job <- queue)
-          //   printLine(s"  ${job.name} ${job.uri}")
+            compiler.compilerOpt.collect { case h: HasCompilerAccess => h } match {
+              case Some(h) =>
+                val jobs = h.compilerAccess.jobs
+                for (job <- jobs.runningJob())
+                  printLine(s"  ${job.name} ${job.uri} (running)")
+                for (job <- jobs.jobQueue())
+                  printLine(s"  ${job.name} ${job.uri}")
+              case None =>
+                printLine("  (no compilation info available)")
+            }
         }
       case BuildTargetData(maybeShortId) =>
         val targetId = BspUtil.targetFullId(workingDir, maybeShortId)

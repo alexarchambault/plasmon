@@ -27,7 +27,11 @@ class CompilationsTests extends munit.FunSuite {
   )
 
   /** A build server whose compilations complete when the test says so */
-  private def fakeBuildServer(requests: LinkedBlockingQueue[CompileRequest]): PlasmonBuildServer = {
+  private def fakeBuildServer(
+    requests: LinkedBlockingQueue[CompileRequest],
+    compile: b.CompileParams => CompletableFuture[b.CompileResult] = _ =>
+      new CompletableFuture[b.CompileResult]
+  ): PlasmonBuildServer = {
     lazy val server: PlasmonBuildServer = Proxy
       .newProxyInstance(
         getClass.getClassLoader,
@@ -39,7 +43,7 @@ class CompilationsTests extends munit.FunSuite {
       method.getName match {
         case "buildTargetCompile" =>
           val params = args(0).asInstanceOf[b.CompileParams]
-          val f      = new CompletableFuture[b.CompileResult]
+          val f      = compile(params)
           requests.add(CompileRequest(params.getTargets.asScala.toSeq, f))
           f
         case "hashCode" => System.identityHashCode(server)
@@ -156,5 +160,64 @@ class CompilationsTests extends munit.FunSuite {
     assertEquals(secondReq.targets, Seq(t2))
     secondReq.result.complete(compileRes)
     assertEquals(result(second).get, compileRes)
+  }
+
+  test("a compile request throwing right away fails its compilation, and the next one still runs") {
+    val requests   = new LinkedBlockingQueue[CompileRequest]
+    val (t1, t2)   = (target("a"), target("b"))
+    val compileRes = new b.CompileResult(b.StatusCode.OK)
+    val compiler = compilations(
+      fakeBuildServer(
+        requests,
+        params =>
+          if (params.getTargets.asScala.contains(t1)) throw new RuntimeException("compile request")
+          else CompletableFuture.completedFuture(compileRes)
+      ),
+      Seq(t1, t2)
+    )
+    val first  = compiler.compileTarget(t1)
+    val second = compiler.compileTarget(t2)
+
+    result(first) match {
+      case Failure(ex) => assertEquals(ex.getMessage, "compile request")
+      case other       => fail(s"Expected a failure, got $other")
+    }
+    assertEquals(result(second).get, compileRes)
+    assertEquals(nextRequest(requests).targets, Seq(t2))
+  }
+
+  test("already completed compile requests complete their compilations") {
+    val requests   = new LinkedBlockingQueue[CompileRequest]
+    val targets    = (1 to 5).map(n => target(s"t$n"))
+    val compileRes = new b.CompileResult(b.StatusCode.OK)
+    val compiler = compilations(
+      fakeBuildServer(requests, _ => CompletableFuture.completedFuture(compileRes)),
+      targets
+    )
+    val results = targets.map(compiler.compileTarget)
+    for (f <- results)
+      assertEquals(result(f).get, compileRes)
+    assertEquals(requests.asScala.toVector.flatMap(_.targets).toSet, targets.toSet)
+  }
+
+  test("compile requests are sent without holding the queue lock") {
+    val requests                          = new LinkedBlockingQueue[CompileRequest]
+    val t1                                = target("a")
+    var compilerOpt: Option[Compilations] = None
+    val compileRes                        = new b.CompileResult(b.StatusCode.OK)
+    val compiler = compilations(
+      fakeBuildServer(
+        requests,
+        _ => {
+          // asJson takes the queue lock: this would hang if the lock were held by the caller
+          val other = Future(compilerOpt.get.asJson)
+          Await.result(other, 10.seconds)
+          CompletableFuture.completedFuture(compileRes)
+        }
+      ),
+      Seq(t1)
+    )
+    compilerOpt = Some(compiler)
+    assertEquals(result(compiler.compileTarget(t1)).get, compileRes)
   }
 }

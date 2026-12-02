@@ -241,13 +241,19 @@ class PlasmonBuildClientImpl(
 
     scribe.info("build/taskFinish: " + pprint.apply(params))
 
+    // Diagnostics of the last file of a compilation may still be buffered
+    diagnostics.onFinishCompile()
+
     openTasks.remove(params.getTaskId.getId)
     taskDone(params.getTaskId.getId, params.getMessage)
 
     for (details <- Option(tasksProgress.get(params.getTaskId.getId))) {
       val success = tasksProgress.remove(details.id) != null
+      // Only remove the entry if it still points at this task: another task for the same target
+      // may have started since, and taken it over
       if (success)
-        tasksProgressIdFromUri.remove(details.uri)
+        for (uri <- details.uri)
+          tasksProgressIdFromUri.remove(uri, details.id)
       for (f <- onProgress0; uri <- details.uri)
         f(uri)
     }
@@ -267,6 +273,10 @@ class PlasmonBuildClientImpl(
     detailsOpt.flatMap(_.progress)
   }
 
+  // for tests
+  private[bsp] def trackedProgressUris(): Set[String] =
+    tasksProgressIdFromUri.keySet().asScala.toSet
+
   def logger: Option[Logger] =
     loggerOpt
   def setLogger(logger: Logger): Unit = {
@@ -280,7 +290,9 @@ class PlasmonBuildClientImpl(
   def didDelete(path: os.Path): Unit =
     diagnostics.didDelete(path)
   def diagnosticsFor(path: os.Path): Seq[l.Diagnostic] =
-    diagnostics.diagnostics.get(path).map(_.asScala.toSeq).getOrElse(Nil).map(_._2)
+    diagnosticsWithModuleFor(path).map(_._2)
+  def diagnosticsWithModuleFor(path: os.Path): Seq[(GlobalSymbolIndex.Module, l.Diagnostic)] =
+    diagnostics.diagnostics.get(path).map(_.asScala.toSeq).getOrElse(Nil)
   def pcDiagnosticsFor(path: os.Path): Seq[l.Diagnostic] =
     diagnostics.pcDiagnostics.get(path).getOrElse(Nil).map(_._2)
   def toFreshDiagnostic(

@@ -5,7 +5,9 @@ import plasmon.{HasState, Logger}
 import plasmon.servercommand.BspUtil
 
 import java.util.concurrent.{ExecutorService, TimeUnit}
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicReference}
 
+import scala.annotation.tailrec
 import scala.util.Try
 
 class BspServersActor(
@@ -15,39 +17,58 @@ class BspServersActor(
 
   import BspServersActor.*
 
-  var connections        = Seq.empty[(BuildTool, Seq[BspConnection])]
-  var byWorkspaceAndName = Map.empty[(os.Path, String), BspConnection]
-  var byInfo             = Map.empty[BuildServerInfo, BspConnection]
+  // Read from any thread, written by the actor (add / remove) and by close(): kept in a single
+  // reference, so that readers never see the three views out of sync with each other
+  private val stateRef = new AtomicReference(State.empty)
+  // Set once and for all by close(): connections added afterwards get closed right away
+  private val closed = new AtomicBoolean(false)
+
+  def connections: Seq[(BuildTool, Seq[BspConnection])]         = stateRef.get().connections
+  def byWorkspaceAndName: Map[(os.Path, String), BspConnection] = stateRef.get().byWorkspaceAndName
+  def byInfo: Map[BuildServerInfo, BspConnection]               = stateRef.get().byInfo
 
   def languageClient         = server.languageClient
   protected def progressId   = "bsp"
   protected def progressName = "BSP"
 
+  /** Shuts down all build servers. Idempotent, and safe to call from any thread, even while the
+    * actor is adding build servers: those get shut down too, as soon as they're started.
+    */
   override def close(): Unit = {
     scribe.info(s"Closing $this")
-    inState("Closing BSP connections", progress = "Closing BSP connections") {
-      for (conn <- connections.flatMap(_._2)) {
-        try conn.client.close()
-        catch {
-          case t: Throwable =>
-            scribe.error(s"Error closing BSP build client ${conn.info.label}", t)
-        }
-        try conn.conn.buildShutdown().get(2L, TimeUnit.SECONDS)
-        catch {
-          case t: Throwable =>
-            scribe.error(s"Error waiting for BSP server shutdown for ${conn.info.label}", t)
-        }
-        try conn.conn.onBuildExit()
-        catch {
-          case t: Throwable =>
-            scribe.error(s"Error asking BSP server to exit for ${conn.info.label}", t)
-        }
-        try conn.proc.close()
-        catch {
-          case t: Throwable =>
-            scribe.error(s"Error shutting down BSP server process for ${conn.info.label}", t)
-        }
+    closed.set(true)
+    closeAll()
+  }
+
+  /** Takes all connections out of the state, and shuts them down */
+  private def closeAll(): Unit = {
+    val conns = stateRef.getAndSet(State.empty).connections.flatMap(_._2)
+    if (conns.nonEmpty)
+      inState("Closing BSP connections", progress = "Closing BSP connections") {
+        conns.foreach(closeConnection)
       }
+  }
+
+  private def closeConnection(conn: BspConnection): Unit = {
+    try conn.client.close()
+    catch {
+      case t: Throwable =>
+        scribe.error(s"Error closing BSP build client ${conn.info.label}", t)
+    }
+    try conn.conn.buildShutdown().get(2L, TimeUnit.SECONDS)
+    catch {
+      case t: Throwable =>
+        scribe.error(s"Error waiting for BSP server shutdown for ${conn.info.label}", t)
+    }
+    try conn.conn.onBuildExit()
+    catch {
+      case t: Throwable =>
+        scribe.error(s"Error asking BSP server to exit for ${conn.info.label}", t)
+    }
+    try conn.proc.close()
+    catch {
+      case t: Throwable =>
+        scribe.error(s"Error shutting down BSP server process for ${conn.info.label}", t)
     }
   }
 
@@ -129,7 +150,8 @@ class BspServersActor(
     bloopThreads: () => BloopThreads,
     echo: Option[String => Unit] = None
   ): Either[String, Unit] =
-    inState(
+    if (closed.get()) Left(closedMessage)
+    else inState(
       s"Adding ${buildTool.description(server.workingDir)}",
       progress = s"Adding ${buildTool.description(server.workingDir)}"
     ) {
@@ -183,60 +205,51 @@ class BspServersActor(
       add(buildTool, connections)
     }
 
-  private def add(buildTool: BuildTool, conns: Seq[BspConnection]): Either[String, Unit] = {
-    val errorOpt = conns
-      .iterator
-      .flatMap { conn0 =>
-        if (byWorkspaceAndName.contains((conn0.info.workspace, conn0.name)))
-          Iterator(s"A connection for '${conn0.name}' in ${conn0.info.workspace} already exists")
-        else if (byInfo.contains(conn0.info))
-          Iterator(s"A connection for ${conn0.info} already exists")
-        else
-          Iterator.empty
+  /** Adds connections to the state, or shuts them down if the BSP servers are being closed */
+  private[bsp] def add(buildTool: BuildTool, conns: Seq[BspConnection]): Either[String, Unit] = {
+    @tailrec
+    def loop(): Either[String, Unit] =
+      if (closed.get()) {
+        conns.foreach(closeConnection)
+        Left(closedMessage)
       }
-      .find(_ => true)
-
-    errorOpt.toLeft {
-      connections =
-        if (connections.exists(_._1 == buildTool))
-          connections.map {
-            case (`buildTool`, currentConns) => (buildTool, currentConns ++ conns)
-            case other                       => other
-          }
-        else
-          connections :+ (buildTool -> conns)
-      for (conn0 <- conns) {
-        byWorkspaceAndName += (conn0.info.workspace, conn0.name) -> conn0
-        byInfo += conn0.info                                     -> conn0
+      else {
+        val current = stateRef.get()
+        current.add(buildTool, conns) match {
+          case Left(err) => Left(err)
+          case Right(updated) =>
+            if (stateRef.compareAndSet(current, updated)) Right(())
+            else loop()
+        }
       }
+    loop().flatMap { _ =>
+      // close() may have drained the state right before we updated it: our connections are then
+      // still in it, and nobody else is going to shut them down
+      if (closed.get()) {
+        closeAll()
+        Left(closedMessage)
+      }
+      else
+        Right(())
     }
   }
 
-  private def remove(info: BuildServerInfo, hard: Boolean): Option[BuildTool] =
-    byInfo.get(info).flatMap { conn =>
+  private def remove(info: BuildServerInfo, hard: Boolean): Option[BuildTool] = {
+    // Taking the connection out of the state first, so that close() doesn't shut it down too
+    val previous = stateRef.getAndUpdate(_.remove(info))
+    previous.byInfo.get(info).flatMap { conn =>
       conn.client.close()
       conn.conn.buildShutdown().get()
       if (hard)
         conn.proc.hardClose(conn.logger)
       else
         conn.proc.close()
-      byWorkspaceAndName = byWorkspaceAndName - (conn.info.workspace -> conn.name)
-      val buildToolOpt = connections.find(_._2.exists(_.info == info)).map(_._1)
+      val buildToolOpt = previous.buildToolOf(info)
       if (buildToolOpt.isEmpty)
         scribe.error(s"No build tool found for $info (should not happen)")
-      connections = connections.flatMap {
-        case (buildTool, conns) =>
-          if (conns.exists(_.info == info)) {
-            val remainingConns = conns.filter(_.info != info)
-            if (remainingConns.isEmpty) Nil
-            else Seq((buildTool, remainingConns))
-          }
-          else
-            Seq((buildTool, conns))
-      }
-      byInfo = byInfo - conn.info
       buildToolOpt
     }
+  }
 
   // private def health(): Map[BuildServerInfo, Boolean] = {
   //   byInfo.map {
@@ -262,6 +275,74 @@ class BspServersActor(
 }
 
 object BspServersActor {
+
+  private def closedMessage = "BSP servers are being shut down"
+
+  /** Connections, grouped by build tool and indexed by workspace / name and by info, updated as a
+    * whole
+    */
+  private[bsp] final case class State(
+    connections: Seq[(BuildTool, Seq[BspConnection])],
+    byWorkspaceAndName: Map[(os.Path, String), BspConnection],
+    byInfo: Map[BuildServerInfo, BspConnection]
+  ) {
+    def add(buildTool: BuildTool, conns: Seq[BspConnection]): Either[String, State] = {
+      val errorOpt = conns
+        .iterator
+        .flatMap { conn0 =>
+          if (byWorkspaceAndName.contains((conn0.info.workspace, conn0.name)))
+            Iterator(s"A connection for '${conn0.name}' in ${conn0.info.workspace} already exists")
+          else if (byInfo.contains(conn0.info))
+            Iterator(s"A connection for ${conn0.info} already exists")
+          else
+            Iterator.empty
+        }
+        .find(_ => true)
+
+      errorOpt.toLeft {
+        State(
+          connections =
+            if (connections.exists(_._1 == buildTool))
+              connections.map {
+                case (`buildTool`, currentConns) => (buildTool, currentConns ++ conns)
+                case other                       => other
+              }
+            else
+              connections :+ (buildTool -> conns),
+          byWorkspaceAndName =
+            byWorkspaceAndName ++ conns.map(conn0 => (conn0.info.workspace, conn0.name) -> conn0),
+          byInfo = byInfo ++ conns.map(conn0 => conn0.info -> conn0)
+        )
+      }
+    }
+
+    def buildToolOf(info: BuildServerInfo): Option[BuildTool] =
+      connections.find(_._2.exists(_.info == info)).map(_._1)
+
+    def remove(info: BuildServerInfo): State =
+      byInfo.get(info) match {
+        case None => this
+        case Some(conn) =>
+          State(
+            connections = connections.flatMap {
+              case (buildTool, conns) =>
+                if (conns.exists(_.info == info)) {
+                  val remainingConns = conns.filter(_.info != info)
+                  if (remainingConns.isEmpty) Nil
+                  else Seq((buildTool, remainingConns))
+                }
+                else
+                  Seq((buildTool, conns))
+            },
+            byWorkspaceAndName = byWorkspaceAndName - (conn.info.workspace -> conn.name),
+            byInfo = byInfo - conn.info
+          )
+      }
+  }
+
+  private[bsp] object State {
+    val empty: State = State(Nil, Map.empty, Map.empty)
+  }
   sealed abstract class Message extends Product with Serializable
   object Message {
     final case class Add(

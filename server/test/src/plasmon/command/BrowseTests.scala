@@ -119,7 +119,9 @@ class BrowseTests extends munit.FunSuite {
         val client = HttpClient.newBuilder().sslContext(trusting(cert)).build()
         def get(path: String) =
           client.send(
-            HttpRequest.newBuilder(URI.create(s"https://127.0.0.1:$port$path")).build(),
+            HttpRequest.newBuilder(URI.create(s"https://127.0.0.1:$port$path"))
+              .header(BrowsePage.tokenHeader, app.token)
+              .build(),
             HttpResponse.BodyHandlers.ofString()
           )
         val page = get("/")

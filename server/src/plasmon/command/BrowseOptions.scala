@@ -14,7 +14,12 @@ final case class BrowseOptions(
   cert: Option[String] = None,
   @HelpMessage("PEM encoded PKCS#8 TLS private key (requires --cert)")
   @ValueDescription("path")
-  key: Option[String] = None
+  key: Option[String] = None,
+  @HelpMessage(
+    "Host name the page can be reached at, on top of IP addresses, localhost and --host (can be repeated, '*' accepts any). Needed to access it with a host name, or through a proxy that keeps the Host header."
+  )
+  @ValueDescription("host")
+  allowedHost: List[String] = Nil
 )
 
 object BrowseOptions {

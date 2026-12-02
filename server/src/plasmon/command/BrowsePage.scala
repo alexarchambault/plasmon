@@ -6,8 +6,9 @@ import scalatags.Text.tags2
 /** The single page of `plasmon browse`
   *
   * It only uses URLs relative to its own for the API (`api/tree`, `api/file`, …), so that it works
-  * behind proxies keeping a path prefix. CodeMirror (syntax coloring), Devicon (file icons), marked
-  * and DOMPurify (hover contents, in Markdown) come from CDNs.
+  * behind proxies keeping a path prefix. It sends the token it's rendered with along with every API
+  * request, in the [[tokenHeader]] header. CodeMirror (syntax coloring), Devicon (file icons),
+  * marked and DOMPurify (hover contents, in Markdown) come from CDNs.
   */
 private[command] object BrowsePage {
 
@@ -16,7 +17,10 @@ private[command] object BrowsePage {
   private val marked     = "https://cdnjs.cloudflare.com/ajax/libs/marked/15.0.12/marked.min.js"
   private val domPurify  = "https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.2.6/purify.min.js"
 
-  def render(rootName: String): String =
+  /** The header the page sends its token in, along with its API requests */
+  val tokenHeader = "X-Plasmon-Browse-Token"
+
+  def render(rootName: String, token: String): String =
     doctype("html")(
       html(
         head(
@@ -29,9 +33,11 @@ private[command] object BrowsePage {
           tags2.style(raw(css))
         ),
         body(
-          cls                     := "no-file",
-          attr("data-root")       := rootName,
-          attr("data-codemirror") := codeMirror
+          cls                       := "no-file",
+          attr("data-root")         := rootName,
+          attr("data-token")        := token,
+          attr("data-token-header") := tokenHeader,
+          attr("data-codemirror")   := codeMirror
         )(
           div(id := "app")(
             tags2.aside(id := "sidebar")(
@@ -287,6 +293,12 @@ body.log-open #log-toggle { color: var(--fg); background: var(--selected) }
 const $ = id => document.getElementById(id);
 const body = document.body, tree = $('tree'), viewer = $('viewer');
 const rootName = body.dataset.root;
+// The API wants the token the page came with, in a header: other sites can neither read it from the
+// page nor send such a header without the server agreeing to it first
+function api(url, options = {}) {
+  const headers = { ...options.headers, [body.dataset.tokenHeader]: body.dataset.token };
+  return fetch(url, { ...options, headers });
+}
 
 CodeMirror.modeURL = body.dataset.codemirror + '/mode/%N/%N.min.js';
 const editor = CodeMirror($('editor'), {
@@ -357,7 +369,7 @@ function modeInfo(name, language, content) {
 // The file tree
 const dirs = new Map(), rows = new Map();
 async function fillDir(path, target) {
-  const response = await fetch('api/tree?path=' + encodeURIComponent(path));
+  const response = await api('api/tree?path=' + encodeURIComponent(path));
   if (!response.ok) throw new Error(await response.text());
   const entries = await response.json();
   if (!entries.length) {
@@ -459,7 +471,7 @@ async function openFile(path) {
   showMessage('Loading…');
   let file;
   try {
-    const response = await fetch('api/file?path=' + encodeURIComponent(path));
+    const response = await api('api/file?path=' + encodeURIComponent(path));
     if (!response.ok) throw new Error(await response.text());
     file = await response.json();
   } catch (e) {
@@ -482,7 +494,7 @@ async function openFile(path) {
   // The status items about it, if the server sent them already
   if (lastStatus) showStatus(lastStatus);
   // Load the build tool and module of the file, like `--auto` does on the command line
-  fetch('api/load?path=' + encodeURIComponent(path)).catch(() => {});
+  api('api/load?path=' + encodeURIComponent(path)).catch(() => {});
   // Then compile it with the presentation compiler (run after the load, on the server side)
   loadDiagnostics(path);
   return true;
@@ -512,7 +524,7 @@ function clearDiagnostics() {
 async function loadDiagnostics(path) {
   let res;
   try {
-    const response = await fetch('api/diagnostics?path=' + encodeURIComponent(path));
+    const response = await api('api/diagnostics?path=' + encodeURIComponent(path));
     if (!response.ok) throw new Error(await response.text());
     res = await response.json();
   } catch (e) {
@@ -650,7 +662,7 @@ async function showHover(path, pos) {
   const query = `path=${encodeURIComponent(path)}&line=${pos.line}&col=${pos.ch}`;
   let res;
   try {
-    const response = await fetch('api/hover?' + query, { signal: abort.signal });
+    const response = await api('api/hover?' + query, { signal: abort.signal });
     if (!response.ok) throw new Error(await response.text());
     res = await response.json();
   } catch (e) {
@@ -676,7 +688,7 @@ async function goToDefinition(path, pos, query, current, button) {
   button.textContent = 'Definition…';
   let res;
   try {
-    const response = await fetch('api/definition?' + query);
+    const response = await api('api/definition?' + query);
     if (!response.ok) throw new Error(await response.text());
     res = await response.json();
   } catch (e) {
@@ -921,7 +933,7 @@ function showStatus(status) {
     const channel = log.hidden ? '' : shownLog, generation = logGeneration;
     try {
       const query = `since=${pollSeq}&log=${encodeURIComponent(channel)}&fromLine=${nextLine}`;
-      const response = await fetch('api/status?' + query, { signal: abort.signal });
+      const response = await api('api/status?' + query, { signal: abort.signal });
       if (!response.ok) throw new Error(await response.text());
       const status = await response.json();
       if (!abort.signal.aborted) pollSeq = status.seq;
@@ -941,7 +953,7 @@ function showStatus(status) {
 // Editors tell the server about the file they show: so does this page, when it's back in front
 function focusShownFile() {
   if (shownFile && document.visibilityState === 'visible')
-    fetch('api/focus?path=' + encodeURIComponent(shownFile)).catch(() => {});
+    api('api/focus?path=' + encodeURIComponent(shownFile)).catch(() => {});
 }
 document.addEventListener('visibilitychange', focusShownFile);
 window.addEventListener('focus', focusShownFile);

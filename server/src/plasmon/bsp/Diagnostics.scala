@@ -245,6 +245,16 @@ private final class Diagnostics(
     for ((_, path) <- clearDiagnosticsBuffer())
       publishDiagnostics(path, Some(Type.Compilation))
 
+  /** Publishes the diagnostics still held in the buffer
+    *
+    * `reset=false` diagnostics for the same file as the previous notification are buffered, and
+    * only published when a later notification comes for another file or with `reset=true`. To be
+    * called when a build task finishes, so that the diagnostics of the last file of a compilation
+    * don't stay buffered forever.
+    */
+  def onFinishCompile(): Unit =
+    publishDiagnosticsBuffer()
+
   // Adjust positions for type errors for changes in the open buffer.
   // Only needed when merging syntax errors with type errors.
   def toFreshDiagnostic(

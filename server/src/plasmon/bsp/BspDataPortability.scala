@@ -364,37 +364,53 @@ object BspDataPortability {
         other
     }
 
-  /** Major version of the JDK at `value`, if `value` is a path or `file:` URI of a JDK home. */
+  /** Major version of the JDK at `value`, if `value` is an absolute path or `file:` URI of a JDK
+    * home.
+    *
+    * Relative strings are ignored: BSP JSON is full of strings (target names, scalac options,
+    * versions, …) that aren't JDK homes, and resolving them against the working directory would
+    * stat each of them, and could match a JDK the server happens to run in.
+    */
   private def jdkMajor(value: String): Option[Int] =
-    pathOf(value).filter(os.exists).flatMap(majorFromJdkFiles)
+    pathOf(value).filter(os.isDir).flatMap(majorFromJdkFiles)
 
-  private def pathOf(value: String): Option[os.Path] = {
-    val trimmed = value.stripSuffix("/").stripSuffix("\\")
+  private def pathOf(value: String): Option[os.Path] =
     try
-      if (trimmed.startsWith("file:"))
-        Some(os.Path(java.nio.file.Paths.get(new java.net.URI(trimmed))))
-      else
-        Some(os.Path(trimmed, os.pwd))
+      if (value.startsWith("file:"))
+        Some(os.Path(java.nio.file.Paths.get(new java.net.URI(value))))
+      else {
+        val nioPath = java.nio.file.Paths.get(value)
+        if (nioPath.isAbsolute) Some(os.Path(nioPath))
+        else None
+      }
     catch {
       case _: IllegalArgumentException | _: java.net.URISyntaxException |
-          _: java.nio.file.InvalidPathException =>
+          _: java.nio.file.InvalidPathException | _: java.nio.file.FileSystemNotFoundException =>
         None
     }
-  }
 
   /** Reads `JAVA_VERSION` from the JDK `release` file.
     *
-    * Looks at `javaHome/release` and `javaHome/../release` - the latter is what a JRE-inside-JDK
-    * layout (and macOS `Contents/Home` vs. the bundle root) needs.
+    * Looks at `javaHome/release`, and at `javaHome/../release` when `javaHome` is the `jre`
+    * directory of a JDK 8 (JRE-inside-JDK layout). The parent is only looked at in that case, so
+    * that direct children of a JDK home (`lib`, `jmods`, `bin`, `src.zip`, …) aren't taken for a
+    * JDK home themselves.
     */
-  private[plasmon] def majorFromJdkFiles(javaHome: os.Path): Option[Int] =
-    Iterator(javaHome / "release", javaHome / os.up / "release")
+  private[plasmon] def majorFromJdkFiles(javaHome: os.Path): Option[Int] = {
+    val candidates =
+      if (javaHome.segmentCount > 1 && javaHome.last == "jre")
+        Seq(javaHome / "release", javaHome / os.up / "release")
+      else
+        Seq(javaHome / "release")
+    candidates
+      .iterator
       .filter(os.isFile)
       .flatMap(versionFromReleaseFile)
       .flatMap(parseMajor)
       .take(1)
       .toSeq
       .headOption
+  }
 
   private def versionFromReleaseFile(release: os.Path): Option[String] = {
     val props = new java.util.Properties

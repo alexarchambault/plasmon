@@ -66,10 +66,11 @@ final case class Check(
       val (targetId, buildServer) = options.target match {
         case Some(target) =>
           val targetId0 = BspUtil.targetFullId(workingDir, target)
-          val buildServer0 = allTargets.find(_._2.contains(targetId0)).map(_._1).getOrElse {
-            printLine(s"Target $target not found for $strPath ($allTargets)")
-            exit(1)
-          }
+          val buildServer0 =
+            allTargets.find(_._2.exists(_.getId == targetId0)).map(_._1).getOrElse {
+              printLine(s"Target $target not found for $strPath ($allTargets)")
+              exit(1)
+            }
           (targetId0, buildServer0)
         case None =>
           if (allPathTargets.isEmpty) {

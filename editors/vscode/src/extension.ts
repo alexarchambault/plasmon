@@ -4,6 +4,7 @@ import * as os from 'os'
 import * as fs from 'fs'
 import * as path from 'path'
 
+import { binarySpawnCommand, sourcepathModes } from './serverCommand'
 import { CloseAction, CloseHandlerResult, ErrorAction, ErrorHandler, ExecuteCommandParams, ExecuteCommandRequest, LanguageClient, LanguageClientOptions, Location, ServerOptions, Trace, integer } from 'vscode-languageclient/node'
 
 // Many things here inspired by https://github.com/scalameta/metals-vscode/tree/423de8a8355a37d983b143508b66fa2ee5a10db0
@@ -1055,25 +1056,37 @@ export function activate(context: vscode.ExtensionContext) {
     if (plasmonConfig.get<boolean>("sourcepath") ?? false) {
       args.push("--sourcepath")
       let mode = plasmonConfig.get<string>("sourcepathMode")
-      if (mode)
+      if (mode && sourcepathModes.includes(mode))
         args.push(`--sourcepath-mode=${mode}`)
+      else if (mode)
+        console.log(`Ignoring unrecognized plasmon.sourcepathMode value: ${mode}`)
     }
     args.push(...autoModeArgs())
     return args
   }
 
-  function binaryServerOptions(binary: string, args: string[], shell: boolean | undefined = undefined): ServerOptions {
-    let shell0 = shell
-    if (process.platform === "win32" && shell0 === undefined)
-      shell0 = true
+  function binaryServerOptions(binary: string, args: string[]): ServerOptions {
+    let spawn
+    try {
+      spawn = binarySpawnCommand(binary, args, process.platform, env, (p) => {
+        try {
+          return fs.statSync(p).isFile()
+        }
+        catch {
+          return false
+        }
+      })
+    }
+    catch (e) {
+      const message = e instanceof Error ? e.message : String(e)
+      console.log(message)
+      return () => Promise.reject(new Error(message))
+    }
     return {
-      command: binary,
-      args: args,
+      command: spawn.command,
+      args: spawn.args,
       options: {
-        // cwd: "",
-        // env: {},
-        // detached: false
-        shell: shell0
+        shell: spawn.shell
       }
     }
   }

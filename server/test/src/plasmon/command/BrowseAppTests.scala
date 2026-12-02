@@ -5,6 +5,7 @@ import plasmon.protocol.{Command as ProtocolCommand, CommandClient, CommandResul
 
 import java.net.{ServerSocket, URI}
 import java.net.http.{HttpClient, HttpRequest, HttpResponse}
+import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.util.concurrent.ConcurrentLinkedQueue
 
@@ -27,15 +28,38 @@ class BrowseAppTests extends munit.FunSuite {
   private final class Running(
     val root: os.Path,
     val port: Int,
+    val token: String,
     val fake: Fake,
     val browseStatus: BrowseStatus,
     val focused: ConcurrentLinkedQueue[os.Path]
   ) {
-    def get(pathAndQuery: String): HttpResponse[String] =
-      http.send(
-        HttpRequest.newBuilder(URI.create(s"http://127.0.0.1:$port$pathAndQuery")).build(),
-        HttpResponse.BodyHandlers.ofString()
-      )
+
+    /** A GET request, sending the page's token by default (like the page does) */
+    def get(pathAndQuery: String, token: Option[String] = Some(token)): HttpResponse[String] = {
+      val builder = HttpRequest.newBuilder(URI.create(s"http://127.0.0.1:$port$pathAndQuery"))
+      for (value <- token)
+        builder.header(BrowsePage.tokenHeader, value)
+      http.send(builder.build(), HttpResponse.BodyHandlers.ofString())
+    }
+
+    /** The status code of a GET request with `Host: host`, that [[HttpClient]] doesn't let us set
+      */
+    def statusWithHost(pathAndQuery: String, host: String): Int = {
+      val socket = new java.net.Socket("127.0.0.1", port)
+      try {
+        socket.setSoTimeout(20000)
+        val request =
+          s"GET $pathAndQuery HTTP/1.1\r\nHost: $host\r\n${BrowsePage.tokenHeader}: $token\r\n" +
+            "Connection: close\r\n\r\n"
+        socket.getOutputStream.write(request.getBytes(StandardCharsets.US_ASCII))
+        socket.getOutputStream.flush()
+        val statusLine = new java.io.BufferedReader(
+          new java.io.InputStreamReader(socket.getInputStream, StandardCharsets.US_ASCII)
+        ).readLine()
+        statusLine.split(' ')(1).toInt
+      }
+      finally socket.close()
+    }
     def ok(pathAndQuery: String): String = {
       val res = get(pathAndQuery)
       assertEquals(res.statusCode(), 200, s"GET $pathAndQuery: ${res.body()}")
@@ -62,7 +86,8 @@ class BrowseAppTests extends munit.FunSuite {
   /** Starts a browse server on a temporary directory, created with `setup` */
   private def withApp[T](
     setup: os.Path => Unit = _ => (),
-    reply: Call => Reply = _ => Reply()
+    reply: Call => Reply = _ => Reply(),
+    allowedHosts: Seq[String] = Nil
   )(f: Running => T): T = {
     val dir = os.temp.dir(prefix = "plasmon-browse-tests")
     try {
@@ -74,10 +99,18 @@ class BrowseAppTests extends munit.FunSuite {
       val port     = freePort()
       val status   = new BrowseStatus(os.Path(realRoot))
       val focused  = new ConcurrentLinkedQueue[os.Path]
-      val app =
-        new BrowseApp(realRoot, "127.0.0.1", port, None, fake.inProcess, status, focused.add(_))
+      val app = new BrowseApp(
+        realRoot,
+        "127.0.0.1",
+        port,
+        None,
+        fake.inProcess,
+        status,
+        focused.add(_),
+        allowedHosts = allowedHosts
+      )
       val stop = app.start()
-      try f(new Running(os.Path(realRoot), port, fake, status, focused))
+      try f(new Running(os.Path(realRoot), port, app.token, fake, status, focused))
       finally stop()
     }
     finally os.remove.all(dir)
@@ -91,6 +124,78 @@ class BrowseAppTests extends munit.FunSuite {
         assert(res.headers().firstValue("Content-Type").orElse("").startsWith("text/html"))
         assert(res.body().contains("<title>project</title>"), path)
       }
+    }
+  }
+
+  test("the page has the token") {
+    withApp() { app =>
+      val body = app.ok("/")
+      assert(body.contains(s"data-token=\"${app.token}\""))
+      assert(body.contains(s"data-token-header=\"${BrowsePage.tokenHeader}\""))
+    }
+  }
+
+  test("the API wants the token") {
+    withApp(setup = root => os.write(root / "Foo.scala", "object Foo\n")) { app =>
+      val apiPaths = Seq(
+        "/api/tree?path=",
+        "/api/file?path=Foo.scala",
+        "/api/status?since=-1",
+        "/api/load?path=Foo.scala",
+        "/api/focus?path=Foo.scala",
+        "/api/hover?path=Foo.scala&line=0&col=0",
+        "/api/diagnostics?path=Foo.scala",
+        "/api/definition?path=Foo.scala&line=0&col=0",
+        "/some/prefix/api/file?path=Foo.scala"
+      )
+      for (path <- apiPaths; token <- Seq(None, Some(""), Some(app.token + "x"))) {
+        val res = app.get(path, token = token)
+        assertEquals(res.statusCode(), 403, s"$path with token $token: ${res.body()}")
+      }
+      // Nothing ran
+      assertEquals(app.fake.calls.asScala.toList, Nil)
+      assertEquals(app.focused.asScala.toList, Nil)
+      // The page and its redirect don't need it, even under an "api" prefix
+      assertEquals(app.get("/", token = None).statusCode(), 200)
+      assertEquals(app.get("/api/", token = None).statusCode(), 200)
+      assertEquals(app.get("/some/prefix", token = None).statusCode(), 302)
+      // With it
+      assertEquals(app.get("/some/prefix/api/file?path=Foo.scala").statusCode(), 200)
+    }
+  }
+
+  test("Host header") {
+    withApp(allowedHosts = Seq("plasmon.example.com")) { app =>
+      for (
+        host <- Seq(
+          "127.0.0.1",
+          s"127.0.0.1:${app.port}",
+          s"[::1]:${app.port}",
+          s"localhost:${app.port}",
+          "LocalHost",
+          "foo.localhost",
+          "192.168.1.2:80",
+          "plasmon.example.com",
+          "Plasmon.Example.com:443"
+        );
+        path <- Seq("/", "/api/tree?path=")
+      )
+        assertEquals(app.statusWithHost(path, host), 200, s"$path with Host: $host")
+      for (
+        host <- Seq(
+          "evil.example.com",
+          s"evil.example.com:${app.port}",
+          "127.0.0.1.evil.example.com",
+          "localhost.evil.example.com",
+          "example.com",
+          "[evil.example.com]"
+        );
+        path <- Seq("/", "/index.html", "/api/tree?path=", "/api/load?path=Foo.scala")
+      )
+        assertEquals(app.statusWithHost(path, host), 403, s"$path with Host: $host")
+    }
+    withApp(allowedHosts = Seq("*")) { app =>
+      assertEquals(app.statusWithHost("/api/tree?path=", "anything.example.com"), 200)
     }
   }
 

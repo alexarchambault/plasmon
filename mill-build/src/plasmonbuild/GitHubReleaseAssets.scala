@@ -46,6 +46,15 @@ object GitHubReleaseAssets {
     else "application/octet-stream"
   }
 
+  /** Fails if a GitHub API response isn't successful, so that release uploads don't silently
+    * succeed when GitHub rejected some of the requests.
+    */
+  private def checkResponse(resp: sttp.client4.Response[String], action: => String): Unit =
+    if (!resp.code.isSuccess) {
+      System.err.println(resp.body)
+      sys.error(s"Error $action (HTTP ${resp.code.code})")
+    }
+
   private def releaseId(
     ghOrg: String,
     ghProj: String,
@@ -58,6 +67,7 @@ object GitHubReleaseAssets {
       .header("Authorization", s"token $ghToken")
       .get(url)
       .send()
+    checkResponse(resp, s"listing releases of $ghOrg/$ghProj")
 
     val json = ujson.read(resp.body)
     val releaseId =
@@ -92,6 +102,7 @@ object GitHubReleaseAssets {
       .header("Authorization", s"token $ghToken")
       .get(uri"https://api.github.com/repos/$ghOrg/$ghProj/releases/$releaseId/assets")
       .send()
+    checkResponse(resp, s"listing assets of release $releaseId of $ghOrg/$ghProj")
     val json = ujson.read(resp.body)
     json
       .arr
@@ -140,11 +151,17 @@ object GitHubReleaseAssets {
         .get(name)
         .filter(_ => overwrite)
         .foreach { assetId =>
-          val resp = quickRequest
-            .header("Accept", "application/vnd.github.v3+json")
-            .header("Authorization", s"token $ghToken")
-            .delete(uri"https://api.github.com/repos/$ghOrg/$ghProj/releases/assets/$assetId")
-            .send()
+          if (dryRun)
+            System.err.println(s"Would have deleted existing asset $name ($assetId)")
+          else {
+            System.err.println(s"Deleting existing asset $name ($assetId)")
+            val resp = quickRequest
+              .header("Accept", "application/vnd.github.v3+json")
+              .header("Authorization", s"token $ghToken")
+              .delete(uri"https://api.github.com/repos/$ghOrg/$ghProj/releases/assets/$assetId")
+              .send()
+            checkResponse(resp, s"deleting asset $name ($assetId)")
+          }
         }
 
       val uri =
@@ -155,13 +172,14 @@ object GitHubReleaseAssets {
         System.err.println(s"Would have uploaded $f0 as $name")
       else {
         System.err.println(s"Uploading $f0 as $name")
-        quickRequest
+        val resp = quickRequest
           .header("Accept", "application/vnd.github.v3+json")
           .header("Authorization", s"token $ghToken")
           .body(f0.toNIO)
           .header("Content-Type", contentType0)
           .post(uri)
           .send()
+        checkResponse(resp, s"uploading $f0 as $name")
       }
     }
   }
