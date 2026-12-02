@@ -597,6 +597,8 @@ final class Server(
       onFileWatchEvent = events =>
         events.foreach {
           case event: WatchEvent.Delete if event.path.isScalaOrJava =>
+            if (!editorState.buffers.contains(event.path))
+              editorState.fingerprints.removeIfDeleted(event.path)
             for (buildClient <- bspServers.list.flatMap(_._2).map(_.client))
               buildClient.didDelete(event.path)
           case event: WatchEvent.Compile =>

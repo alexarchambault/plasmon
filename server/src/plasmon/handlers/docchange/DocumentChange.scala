@@ -34,7 +34,9 @@ object DocumentChange {
     version: Int
   ): Reactions = {
 
-    server.editorState.updateFocusedDocument(path, os.read(path), content)
+    // The editor may open a file that isn't on disk yet (new, unsaved file)
+    val onDisk = if (os.isFile(path)) Some(os.read(path)) else None
+    server.editorState.updateFocusedDocument(path, onDisk, content)
     // Opening a document focuses it, as far as automatic mode is concerned
     for (autoMode <- server.autoModeOpt)
       autoMode.focused(path)

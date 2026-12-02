@@ -45,17 +45,24 @@ class BspServersActor(
     val conns = stateRef.getAndSet(State.empty).connections.flatMap(_._2)
     if (conns.nonEmpty)
       inState("Closing BSP connections", progress = "Closing BSP connections") {
-        conns.foreach(closeConnection)
+        conns.foreach(closeConnection(_))
       }
   }
 
-  private def closeConnection(conn: BspConnection): Unit = {
+  /** Shuts down a connection. Each step is guarded, so that a dead or hung server still gets its
+    * process closed (and doesn't wedge the actor).
+    */
+  private def closeConnection(
+    conn: BspConnection,
+    shutdownTimeoutSeconds: Long = 2L,
+    hard: Boolean = false
+  ): Unit = {
     try conn.client.close()
     catch {
       case t: Throwable =>
         scribe.error(s"Error closing BSP build client ${conn.info.label}", t)
     }
-    try conn.conn.buildShutdown().get(2L, TimeUnit.SECONDS)
+    try conn.conn.buildShutdown().get(shutdownTimeoutSeconds, TimeUnit.SECONDS)
     catch {
       case t: Throwable =>
         scribe.error(s"Error waiting for BSP server shutdown for ${conn.info.label}", t)
@@ -65,7 +72,11 @@ class BspServersActor(
       case t: Throwable =>
         scribe.error(s"Error asking BSP server to exit for ${conn.info.label}", t)
     }
-    try conn.proc.close()
+    try
+      if (hard)
+        conn.proc.hardClose(conn.logger)
+      else
+        conn.proc.close()
     catch {
       case t: Throwable =>
         scribe.error(s"Error shutting down BSP server process for ${conn.info.label}", t)
@@ -210,7 +221,7 @@ class BspServersActor(
     @tailrec
     def loop(): Either[String, Unit] =
       if (closed.get()) {
-        conns.foreach(closeConnection)
+        conns.foreach(closeConnection(_))
         Left(closedMessage)
       }
       else {
@@ -238,12 +249,8 @@ class BspServersActor(
     // Taking the connection out of the state first, so that close() doesn't shut it down too
     val previous = stateRef.getAndUpdate(_.remove(info))
     previous.byInfo.get(info).flatMap { conn =>
-      conn.client.close()
-      conn.conn.buildShutdown().get()
-      if (hard)
-        conn.proc.hardClose(conn.logger)
-      else
-        conn.proc.close()
+      // Leaving graceful shutdowns some more time than close() does
+      closeConnection(conn, shutdownTimeoutSeconds = if (hard) 2L else 10L, hard = hard)
       val buildToolOpt = previous.buildToolOf(info)
       if (buildToolOpt.isEmpty)
         scribe.error(s"No build tool found for $info (should not happen)")

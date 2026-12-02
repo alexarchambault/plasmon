@@ -62,4 +62,28 @@ class MutableMd5FingerprintsTests extends munit.FunSuite {
       )
     }
   }
+
+  test("drop the snapshots of deleted files only") {
+    withTmpDir { dir =>
+      val kept         = dir / "A.scala"
+      val deleted      = dir / "B.scala"
+      val recreated    = dir / "C.scala"
+      val fingerprints = new MutableMd5Fingerprints
+      for (path <- Seq(kept, deleted, recreated)) {
+        os.write(path, "object A")
+        fingerprints.add(path, "object A")
+      }
+
+      os.remove(deleted)
+      os.remove(recreated)
+      os.write(recreated, "object C")
+      fingerprints.removeIfDeleted(deleted)
+      fingerprints.removeIfDeleted(recreated)
+      assertEquals(fingerprints.getAllFingerprints.keySet, Set(kept, recreated))
+
+      os.remove(kept)
+      fingerprints.removeDeleted()
+      assertEquals(fingerprints.getAllFingerprints.keySet, Set(recreated))
+    }
+  }
 }
