@@ -122,6 +122,9 @@ class Indexer(server: Server) extends HasState.Delegate[String] {
     actor.latestIgnoreToplevelSymbolsErrors
 
   def reIndex(): Future[Unit] = {
+    // Catch up on deletions the file watcher missed (overflows, files deleted while the server
+    // was down, …)
+    server.editorState.fingerprints.removeDeleted()
     val p = Promise[Unit]()
     actor.send(
       IndexerActor.Message.Index(

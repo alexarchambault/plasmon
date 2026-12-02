@@ -51,6 +51,18 @@ final class MutableMd5Fingerprints extends Md5Fingerprints {
       prints.poll()
   }
 
+  /** Drops the snapshots of `path`, if it doesn't exist any more
+    *
+    * The existence check runs when the entry is about to be removed, so that files deleted then
+    * re-created (atomic saves, git checkouts, …) keep their history.
+    */
+  def removeIfDeleted(path: os.Path): Unit =
+    fingerprints.computeIfPresent(path, (p, prints) => if (os.exists(p)) prints else null)
+
+  /** Drops the snapshots of all the files that don't exist any more */
+  def removeDeleted(): Unit =
+    fingerprints.keySet.asScala.toVector.foreach(removeIfDeleted)
+
   override def lookupText(path: AbsolutePath, md5: String): Option[String] = {
     val currentLookup = for {
       prints      <- Option(fingerprints.get(path.toOs))
