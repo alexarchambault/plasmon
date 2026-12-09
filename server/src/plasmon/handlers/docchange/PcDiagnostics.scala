@@ -5,7 +5,13 @@ import plasmon.Server
 import plasmon.bsp.Diagnostics
 import plasmon.ide.FutureCancelToken
 
-import java.util.concurrent.{ConcurrentHashMap, Executors, ScheduledFuture, TimeUnit}
+import java.util.concurrent.{
+  CancellationException,
+  ConcurrentHashMap,
+  Executors,
+  ScheduledFuture,
+  TimeUnit
+}
 
 import scala.concurrent.{ExecutionContext, Promise}
 import scala.util.{Failure, Success}
@@ -21,8 +27,11 @@ object PcDiagnostics {
 
   /** How long to wait after a change before type checking, so that a burst of changes (typing) only
     * gets type checked once
+    *
+    * Kept short, so that diagnostics show up right after users stop typing: a type check started
+    * too early gets cancelled by the next change anyway (see `running`).
     */
-  private def delayMs = 200L
+  private def delayMs = 50L
 
   private lazy val scheduler = Executors.newSingleThreadScheduledExecutor { r =>
     val t = new Thread(r, "plasmon-pc-diagnostics")
@@ -31,6 +40,9 @@ object PcDiagnostics {
   }
 
   private val scheduled = new ConcurrentHashMap[os.Path, ScheduledFuture[?]]
+
+  /** Cancels the type check of files that's been sent to their presentation compiler, by path */
+  private val running = new ConcurrentHashMap[os.Path, Promise[Boolean]]
 
   /** Type checks `path` with its presentation compiler a bit later, if the build client of its
     * module reports presentation compiler diagnostics
@@ -50,6 +62,9 @@ object PcDiagnostics {
         TimeUnit.MILLISECONDS
       )
       Option(scheduled.put(path, task)).foreach(_.cancel(false))
+      // a type check of the former code is useless now: if it's still waiting for the
+      // presentation compiler, it's skipped
+      Option(running.remove(path)).foreach(_.trySuccess(true))
     }
 
   /** Type checks the files opened in the editor, see [[schedule]] */
@@ -63,7 +78,9 @@ object PcDiagnostics {
     targetId: ch.epfl.scala.bsp4j.BuildTargetIdentifier
   ): Unit = {
     given ExecutionContext = server.pools.documentChangeEc
-    val token              = FutureCancelToken(Promise[Boolean]().future)
+    val cancel             = Promise[Boolean]()
+    val token              = FutureCancelToken(cancel.future)
+    Option(running.put(path, cancel)).foreach(_.trySuccess(true))
     // the diagnostics get reported by the presentation compiler itself, see the emitDiagnostics
     // passed to the presentation compilers
     val resOpt = server.presentationCompilers.compile(
@@ -72,9 +89,13 @@ object PcDiagnostics {
       token
     )
     for (res <- resOpt)
-      res.onComplete {
-        case Success(_)  =>
-        case Failure(ex) => scribe.warn(s"Error type checking $path for diagnostics", ex)
+      res.onComplete { res0 =>
+        running.remove(path, cancel)
+        res0 match {
+          case Success(_)                        =>
+          case Failure(_: CancellationException) =>
+          case Failure(ex) => scribe.warn(s"Error type checking $path for diagnostics", ex)
+        }
       }
   }
 }

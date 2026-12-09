@@ -49,7 +49,16 @@ private final class Diagnostics(
   private val syntaxError = TrieMap.empty[os.Path, Seq[(GlobalSymbolIndex.Module, l.Diagnostic)]]
   val pcDiagnostics       = TrieMap.empty[os.Path, Seq[(GlobalSymbolIndex.Module, l.Diagnostic)]]
   private val snapshots   = TrieMap.empty[os.Path, Input.VirtualFile]
-  private val lastPublished = new AtomicReference[os.Path]
+
+  /** Code that the syntax errors and the presentation compiler diagnostics of files are about
+    *
+    * Files keep changing after these get computed (users keep typing), and they get published again
+    * each time, like other diagnostics: those about code that changed since then shouldn't be, or
+    * should point to where that code is now.
+    */
+  private val syntaxErrorSnapshots   = TrieMap.empty[os.Path, Input.VirtualFile]
+  private val pcDiagnosticsSnapshots = TrieMap.empty[os.Path, Input.VirtualFile]
+  private val lastPublished          = new AtomicReference[os.Path]
   private val diagnosticsBuffer =
     new ConcurrentLinkedQueue[(GlobalSymbolIndex.Module, os.Path)]
   private var enabledTypes: Set[Type] = Set(Type.Compilation, Type.Syntax)
@@ -74,10 +83,13 @@ private final class Diagnostics(
     diags: List[l.Diagnostic]
   ): Unit =
     if (diags.isEmpty) {
+      syntaxErrorSnapshots.remove(path)
       if (syntaxError.remove(path).exists(_.exists(_._1 == module)))
         publishDiagnostics(path, Some(Type.Syntax)) // Remove old syntax error
     }
     else {
+      // the parser just parsed what's in the buffer
+      syntaxErrorSnapshots(path) = path.toInputFromBuffers(buffers)
       syntaxError(path) = diags.map((module, _))
       publishDiagnostics(path, Some(Type.Syntax))
     }
@@ -88,10 +100,14 @@ private final class Diagnostics(
     diags: Seq[l.Diagnostic]
   ): Unit =
     if (diags.isEmpty) {
+      pcDiagnosticsSnapshots.remove(path)
       if (pcDiagnostics.remove(path).exists(_.exists(_._1 == module)))
         publishDiagnostics(path, Some(Type.PresentationCompiler))
     }
     else {
+      // presentation compilers only report diagnostics computed for what's in the buffer (see
+      // PresentationCompilers)
+      pcDiagnosticsSnapshots(path) = path.toInputFromBuffers(buffers)
       pcDiagnostics(path) = diags.map((module, _))
       publishDiagnostics(path, Some(Type.PresentationCompiler))
     }
@@ -107,7 +123,9 @@ private final class Diagnostics(
   def didDelete(path: os.Path): Unit = {
     diagnostics.remove(path)
     syntaxError.remove(path)
+    syntaxErrorSnapshots.remove(path)
     pcDiagnostics.remove(path)
+    pcDiagnosticsSnapshots.remove(path)
     languageClient.publishDiagnostics(
       new l.PublishDiagnosticsParams(
         path.toNIO.toUri.toASCIIString,
@@ -200,6 +218,13 @@ private final class Diagnostics(
   ): Unit =
     if (os.isFile(path)) {
       val uri = path.toNIO.toUri.toASCIIString
+      // The diagnostics are about that content, which the version we send along tells clients:
+      // they can tell diagnostics about former versions apart (those of a client that sent us
+      // a new version meanwhile)
+      val (current, versionOpt) = buffers.getWithVersion(path) match {
+        case Some((text, versionOpt0)) => (Input.VirtualFile(uri, text), versionOpt0)
+        case None                      => (path.toInput, None)
+      }
       val all =
         new ArrayList[l.Diagnostic]((if (enabledTypes(Type.Compilation)) queue.size() else 0) + 1)
       if (enabledTypes(Type.Compilation))
@@ -208,9 +233,18 @@ private final class Diagnostics(
           freshDiagnostic       <- toFreshDiagnostic(module0, path, diagnostic)
         }
           all.add(freshDiagnostic)
+      // Syntax errors about former code are moved to where their code is now, or dropped if
+      // that code changed. The parser runs again right after changes, and reports those of the
+      // current code soon, but dropping them all meanwhile would make them blink while users type.
       if (enabledTypes(Type.Syntax))
         for {
-          (_, d) <- syntaxError.getOrElse(path, Nil)
+          (module0, d0) <- syntaxError.getOrElse(path, Nil)
+          d <- syntaxErrorSnapshots.get(path) match {
+            case Some(snapshot) if snapshot != current =>
+              toFreshDiagnostic(module0, d0, snapshot, current, fallbackToNearest = false)
+            case _ =>
+              Some(d0)
+          }
           // De-duplicate only the most common and basic syntax errors.
           isSameMessage = all.asScala.exists(diag =>
             diag.getRange == d.getRange && diag.getMessage == d.getMessage
@@ -232,11 +266,24 @@ private final class Diagnostics(
         }
           all.add(d)
       if (enabledTypes(Type.PresentationCompiler))
-        for ((_, d) <- pcDiagnostics.getOrElse(path, Nil))
-          all.add(d)
+        for {
+          (module0, d) <- pcDiagnostics.getOrElse(path, Nil)
+          d0 <- pcDiagnosticsSnapshots.get(path) match {
+            case Some(snapshot) if snapshot != current =>
+              // the presentation compiler is going to type check the current code too (see
+              // PcDiagnostics), meanwhile we keep its diagnostics about code that didn't change
+              toFreshDiagnostic(module0, d, snapshot, current, fallbackToNearest = false)
+            case _ =>
+              Some(d)
+          }
+        }
+          all.add(d0)
       scribe.info(s"uri=$uri")
       scribe.info(s"all=${all.asScala.toVector}")
-      languageClient.publishDiagnostics(new l.PublishDiagnosticsParams(uri, all))
+      val params = new l.PublishDiagnosticsParams(uri, all)
+      for (version <- versionOpt)
+        params.setVersion(version)
+      languageClient.publishDiagnostics(params)
     }
     else
       didDelete(path)
@@ -262,14 +309,36 @@ private final class Diagnostics(
     path: os.Path,
     d: l.Diagnostic
   ): Option[l.Diagnostic] = {
-    val current  = path.toInputFromBuffers(buffers)
-    val snapshot = snapshots.getOrElse(path, current)
+    val current = path.toInputFromBuffers(buffers)
+    toFreshDiagnostic(
+      module,
+      d,
+      snapshots.getOrElse(path, current),
+      current,
+      fallbackToNearest = true
+    )
+  }
+
+  /** Adjusts the position of a diagnostic about `snapshot`, to `current`, a later version of it
+    *
+    * @param fallbackToNearest
+    *   whether to point to the nearest code when the code of the diagnostic changed, rather than
+    *   dropping it
+    */
+  private def toFreshDiagnostic(
+    module: GlobalSymbolIndex.Module,
+    d: l.Diagnostic,
+    snapshot: Input.VirtualFile,
+    current: Input.VirtualFile,
+    fallbackToNearest: Boolean
+  ): Option[l.Diagnostic] =
     TokenEditDistance(module, snapshot, current, trees) match {
       case Right(edit) =>
         val result = edit
           .toRevised(
             range = d.getRange,
-            adjustWithinToken = shouldAdjustWithinToken(d)
+            adjustWithinToken = shouldAdjustWithinToken(d),
+            fallbackToNearest = fallbackToNearest
           )
           .map { range =>
             val ld = new l.Diagnostic(
@@ -309,7 +378,6 @@ private final class Diagnostics(
         // tokenization error will be shown from scalameta tokenizer
         None
     }
-  }
 
   private def clearDiagnosticsBuffer(): Iterable[(GlobalSymbolIndex.Module, os.Path)] = {
     val toPublish = mutable.Set.empty[(GlobalSymbolIndex.Module, os.Path)]
@@ -362,7 +430,9 @@ private final class Diagnostics(
       )
     diagnostics.clear()
     syntaxError.clear()
+    syntaxErrorSnapshots.clear()
     pcDiagnostics.clear()
+    pcDiagnosticsSnapshots.clear()
     snapshots.clear()
     diagnosticsBuffer.clear()
     lastPublished.set(null)
