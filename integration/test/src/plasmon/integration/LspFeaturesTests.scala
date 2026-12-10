@@ -44,6 +44,34 @@ class LspFeaturesTests extends PlasmonSuite {
           )
       }
     }
+
+  for {
+    (scalaVersion, serverOpt, jvm, testNameSuffix) <- scalaCliValues
+    mode                                           <- modes
+  }
+    test("type definition" + testNameSuffix + mode.testNameSuffix) {
+      val project = Project(mode, scalaVersion, jvm, serverOpt)
+      project.run(
+        """  case class Box(n: Int)
+          |  val b<1>ox = Box(2)
+          |  def boxes = List(box, box)
+          |  val cou<3>nt = box<2>es.length
+          |""".stripMargin
+      ) { (workspace, driver, positions, sourceFile, osOpt) =>
+        // Box, in the same file, then List and Int, from the standard library
+        for (pos <- Seq(1, 2, 3))
+          checkJsoniterFixture(
+            project.fixture("type-definition", s"type-definition-$pos.json"),
+            goToTypeDefs(
+              driver,
+              workspace,
+              workspace / sourceFile,
+              positions.lspPos(sourceFile, pos)
+            ),
+            osOpt
+          )
+      }
+    }
 }
 
 object LspFeaturesTests {

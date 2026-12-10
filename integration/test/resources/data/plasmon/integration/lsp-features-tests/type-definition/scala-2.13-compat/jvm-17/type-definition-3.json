@@ -1,0 +1,11 @@
+[
+  {
+    "path": ".plasmon/readonly/dependencies/scala-library-2.13.18-sources.jar/scala/Int.scala",
+    "line": 25,
+    "colRange": [
+      21,
+      24
+    ],
+    "content": "Int"
+  }
+]

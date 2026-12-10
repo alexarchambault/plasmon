@@ -1,0 +1,11 @@
+[
+  {
+    "path": ".plasmon/readonly/dependencies/scala-library-2.12.21-sources.jar/scala/collection/immutable/List.scala",
+    "line": 90,
+    "colRange": [
+      22,
+      26
+    ],
+    "content": "List"
+  }
+]

@@ -87,6 +87,7 @@ object Server extends caseapp.Command[ServerOptions] {
     LspDocumentHighlight,
     LspHover,
     LspSignatureHelp,
+    LspTypeDefinition,
     ModuleList,
     ModuleLoad,
     ModuleLoadAll,
@@ -513,6 +514,7 @@ object Server extends caseapp.Command[ServerOptions] {
         cap.setDefinitionProvider(true)
         cap.setReferencesProvider(true)
         cap.setDocumentHighlightProvider(true)
+        cap.setTypeDefinitionProvider(true)
         cap.setHoverProvider(true)
         cap.setCompletionProvider(new l.CompletionOptions(true, List(".", "*").asJava))
         cap.setCodeLensProvider(new l.CodeLensOptions(false))
@@ -668,6 +670,7 @@ object Server extends caseapp.Command[ServerOptions] {
         h.docchange.DocumentChange.handlers(server),
         h.SignatureHelp.handlers(server, pools.cancelTokensEces),
         h.DocumentHighlight.handlers(server, pools.cancelTokensEces),
+        h.TypeDefinition.handlers(server, pools.cancelTokensEces),
         h.ontypefmt.OnTypeFormatting.handlers(server, server.pools.onTypeFormattingEc),
         h.PlasmonCommands.handlers(server, indexer, pools),
         h.Mode.handlers(autoMode),
