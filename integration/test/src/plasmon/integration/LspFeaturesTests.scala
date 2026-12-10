@@ -211,6 +211,90 @@ class LspFeaturesTests extends PlasmonSuite {
         expect(client.awaitInlayHintsRefresh(refreshes0, baseTimeout))
       }
     }
+
+  for {
+    (scalaVersion, serverOpt, jvm, testNameSuffix) <- scalaCliValues
+    mode                                           <- modes
+  }
+    test("rename" + testNameSuffix + mode.testNameSuffix) {
+      renameTest(mode, scalaVersion, jvm, serverOpt)
+    }
+
+  private def renameTest(
+    mode: TestMode,
+    scalaVersion: Labelled[String],
+    jvm: Labelled[String],
+    serverOpt: Seq[String]
+  ): Unit = {
+    // Two files, for renames across files - and compiled, for their semanticdb
+    val buildTool = SingleModuleBuildTool.Replayed(
+      SingleModuleBuildTool.ScalaCli(),
+      os.sub / "lsp-features-tests/two-files/scala-cli" /
+        s"scala-${scalaVersion.recordingLabel}" / s"jvm-${jvm.label}"
+    )
+    def fixture(name: os.SubPath): os.Path =
+      fixtureDir / "plasmon/integration/lsp-features-tests/rename" /
+        s"scala-${scalaVersion.label}" / s"jvm-${jvm.label}" / name
+
+    val (actualPath, files) = buildTool.singleModule(
+      "test-mod",
+      Map(
+        os.sub / "Foo.scala" ->
+          s"""//> using scala ${scalaVersion.value}
+             |//> using jvm ${jvm.value}
+             |
+             |object Foo {
+             |  def greet(name: String): String = {
+             |    val pre<1>fix = "Hello, "
+             |    prefix + name
+             |  }
+             |  def shout(name: String) = gre<2>et(name).toUpperCase
+             |  def size = List(1).len<3>gth
+             |}
+             |""".stripMargin,
+        os.sub / "Bar.scala" ->
+          """object Bar {
+            |  val message = Foo.greet("Bar")
+            |}
+            |""".stripMargin
+      )
+    )
+
+    withWorkspaceServerPositions(
+      mode = mode,
+      extraServerOpts = Seq("--jvm", jvm.value) ++ serverOpt,
+      timeout = Some(buildTool.defaultTimeout)
+    )(files*) {
+      (workspace, driver, positions, osOpt) =>
+        buildTool.setup(workspace, driver, osOpt)
+
+        val foo     = actualPath(os.sub / "Foo.scala")
+        val bar     = actualPath(os.sub / "Bar.scala")
+        val content = positions.content(foo)
+
+        def checkFiles(step: String): Unit =
+          for (file <- Seq(foo, bar))
+            checkTextFixture(fixture(os.sub / step / file.last), os.read(workspace / file), osOpt)
+
+        // A method, used in both files
+        val greetRange = driver.prepareRename(workspace / foo, positions.lspPos(foo, 2))
+        expect(greetRange.map(textAt(content, _)).contains("greet"))
+        expect(driver.rename(workspace / foo, positions.lspPos(foo, 2), "welcome").isRight)
+        checkFiles("method")
+
+        // A local value, that the presentation compiler renames (the edits above left its
+        // position alone)
+        val prefixRange = driver.prepareRename(workspace / foo, positions.lspPos(foo, 1))
+        expect(prefixRange.map(textAt(content, _)).contains("prefix"))
+        expect(driver.rename(workspace / foo, positions.lspPos(foo, 1), "salutation").isRight)
+        checkFiles("local")
+
+        // A method of the standard library, that can't be renamed
+        expect(driver.prepareRename(workspace / foo, positions.lspPos(foo, 3)).isEmpty)
+        expect(driver.rename(workspace / foo, positions.lspPos(foo, 3), "size").isLeft)
+        checkFiles("local")
+    }
+  }
 }
 
 object LspFeaturesTests {
