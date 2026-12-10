@@ -78,6 +78,15 @@ trait ServerDriver {
   /** The inlay hints of the whole file. */
   def inlayHints(path: os.Path): Seq[l.InlayHint]
 
+  /** The range of the symbol to rename at `pos`, if it can be renamed. */
+  def prepareRename(path: os.Path, pos: l.Position): Option[l.Range]
+
+  /** Renames the symbol at `pos`, and applies the resulting edit to the files on disk.
+    *
+    * Left when the server refused.
+    */
+  def rename(path: os.Path, pos: l.Position, newName: String): Either[String, l.WorkspaceEdit]
+
   /** Waits for a build to report diagnostics for `path`, as the client would see them published. */
   def awaitDiagnostics(path: os.Path, timeout: FiniteDuration): l.PublishDiagnosticsParams
 }
@@ -301,6 +310,30 @@ object ServerDriver {
           .get()
       ).toSeq.flatMap(_.asScala.toSeq)
     }
+
+    def prepareRename(path: os.Path, pos: l.Position): Option[l.Range] =
+      Option(
+        lsp.getTextDocumentService
+          .prepareRename(new l.PrepareRenameParams(identifier(path), pos))
+          .get()
+      ).map { resp =>
+        assert(resp.isFirst, s"Expected a range, got $resp")
+        resp.getFirst
+      }
+
+    def rename(path: os.Path, pos: l.Position, newName: String): Either[String, l.WorkspaceEdit] =
+      try {
+        val edit = lsp.getTextDocumentService
+          .rename(new l.RenameParams(identifier(path), pos, newName))
+          .get()
+        WorkspaceEdits.applyToDisk(edit)
+        Right(edit)
+      }
+      catch {
+        case e: java.util.concurrent.ExecutionException
+            if e.getCause.isInstanceOf[org.eclipse.lsp4j.jsonrpc.ResponseErrorException] =>
+          Left(e.getCause.getMessage)
+      }
 
     /** Sends the client settings, the way VS Code does for those of a section it synchronizes. */
     def didChangeConfiguration(settings: com.google.gson.JsonElement): Unit =
@@ -526,6 +559,24 @@ object ServerDriver {
       json(classOf[Array[l.SelectionRange]])(
         Seq[os.Shellable]("lsp", "selection-range", "--json") ++ position(pos) :+ path*
       ).toSeq
+
+    def prepareRename(path: os.Path, pos: l.Position): Option[l.Range] =
+      Option(
+        json(classOf[l.Range])(
+          Seq[os.Shellable]("lsp", "prepare-rename", "--json") ++ position(pos) :+ path*
+        )
+      )
+
+    // The command applies the edit itself
+    def rename(path: os.Path, pos: l.Position, newName: String): Either[String, l.WorkspaceEdit] = {
+      val command = Seq[os.Shellable]("lsp", "rename", "--json", "--new-name", newName) ++
+        position(pos) :+ (path: os.Shellable)
+      try Right(new Gson().fromJson(output(command*), classOf[l.WorkspaceEdit]))
+      catch {
+        case e: Exception if e.getCause.isInstanceOf[os.SubprocessException] =>
+          Left(e.getMessage)
+      }
+    }
 
     def inlayHints(path: os.Path): Seq[l.InlayHint] =
       json(classOf[Array[l.InlayHint]])("lsp", "inlay-hints", "--json", path).toSeq

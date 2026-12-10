@@ -87,6 +87,8 @@ object Server extends caseapp.Command[ServerOptions] {
     LspDocumentHighlight,
     LspHover,
     LspInlayHints,
+    LspPrepareRename,
+    LspRename,
     LspSelectionRange,
     LspSemanticTokens,
     LspSignatureHelp,
@@ -534,6 +536,7 @@ object Server extends caseapp.Command[ServerOptions] {
         cap.setTypeDefinitionProvider(true)
         cap.setSelectionRangeProvider(true)
         cap.setInlayHintProvider(true)
+        cap.setRenameProvider(new l.RenameOptions(true))
         cap.setSemanticTokensProvider {
           val options = new l.SemanticTokensWithRegistrationOptions(h.SemanticTokens.legend)
           options.setFull(true)
@@ -699,6 +702,7 @@ object Server extends caseapp.Command[ServerOptions] {
         h.SelectionRange.handlers(server, pools.cancelTokensEces),
         h.SemanticTokens.handlers(server, pools.cancelTokensEces),
         h.InlayHints.handlers(server, pools.cancelTokensEces),
+        h.Rename.handlers(server, pools.cancelTokensEces),
         h.ontypefmt.OnTypeFormatting.handlers(server, server.pools.onTypeFormattingEc),
         h.PlasmonCommands.handlers(server, indexer, pools),
         h.Mode.handlers(autoMode),
