@@ -38,6 +38,60 @@
           "default": "",
           "description": "Plasmon binary path (optional). Can only be set in user settings, not in workspace ones."
         },
+        "plasmon.inlayHints.inferredTypes.enable": {
+          "scope": "resource",
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Show inlay hints for the inferred types of definitions without an explicit one."
+        },
+        "plasmon.inlayHints.implicitArguments.enable": {
+          "scope": "resource",
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Show inlay hints for the implicit (`using`) arguments a call is given."
+        },
+        "plasmon.inlayHints.implicitConversions.enable": {
+          "scope": "resource",
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Show inlay hints for the implicit conversions applied to an expression."
+        },
+        "plasmon.inlayHints.typeParameters.enable": {
+          "scope": "resource",
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Show inlay hints for the type arguments a call is given."
+        },
+        "plasmon.inlayHints.byNameParameters.enable": {
+          "scope": "resource",
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Show inlay hints for by-name parameters (`=>`), at call sites."
+        },
+        "plasmon.inlayHints.namedParameters.enable": {
+          "scope": "resource",
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Show inlay hints for the names of the parameters of the arguments of a call."
+        },
+        "plasmon.inlayHints.hintsInPatternMatch.enable": {
+          "scope": "resource",
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Show inlay hints for inferred types in pattern matches."
+        },
+        "plasmon.inlayHints.closingLabels.enable": {
+          "scope": "resource",
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Show inlay hints for what a block closes, at its end."
+        },
+        "plasmon.inlayHints.hintsXRayMode.enable": {
+          "scope": "resource",
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Show inlay hints for the type of each step of a chain of calls."
+        },
         "plasmon.sourcepath": {
           "scope": "resource",
           "type": "boolean",

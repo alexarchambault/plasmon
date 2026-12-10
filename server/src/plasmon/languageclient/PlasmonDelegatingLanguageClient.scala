@@ -45,6 +45,12 @@ class PlasmonDelegatingLanguageClient(var underlying: PlasmonLanguageClient)
   override def refreshModel(): CompletableFuture[Unit] =
     underlying.refreshModel()
 
+  override def refreshInlayHints(): CompletableFuture[Void] =
+    underlying.refreshInlayHints()
+
+  override def refreshSemanticTokens(): CompletableFuture[Void] =
+    underlying.refreshSemanticTokens()
+
   override def configuration(configurationParams: l.ConfigurationParams)
     : CompletableFuture[JList[Object]] =
     underlying.configuration(configurationParams)

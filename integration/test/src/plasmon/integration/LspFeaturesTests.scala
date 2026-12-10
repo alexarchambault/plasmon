@@ -134,6 +134,83 @@ class LspFeaturesTests extends PlasmonSuite {
         checkTextFixture(project.fixture("semantic-tokens", "semantic-tokens.txt"), text, osOpt)
       }
     }
+
+  private val inlayHintsSource =
+    """  def twice[T](t: T) = List(t, t)
+      |  val nums = twice(2)
+      |  def sortedNums = nums.sorted
+      |  val (first, second) = (nums.head, "a")
+      |""".stripMargin
+
+  for {
+    (scalaVersion, serverOpt, jvm, testNameSuffix) <- scalaCliValues
+    mode                                           <- modes
+  }
+    test("inlay hints" + testNameSuffix + mode.testNameSuffix) {
+      val project = Project(mode, scalaVersion, jvm, serverOpt)
+      project.run(
+        inlayHintsSource,
+        extraServerOpts = Seq(
+          "--inlay-hints",
+          "inferred-types,type-parameters,implicit-arguments,hints-in-pattern-match"
+        )
+      ) { (workspace, driver, positions, sourceFile, osOpt) =>
+        checkTextFixture(
+          project.fixture("inlay-hints", "inlay-hints.txt"),
+          inlayHintsText(driver.inlayHints(workspace / sourceFile)),
+          osOpt
+        )
+      }
+    }
+
+  for {
+    (scalaVersion, serverOpt, jvm, testNameSuffix) <- scalaCliValues
+    if scalaVersion.label == "3"
+    mode <- lspOnlyModes
+  }
+    test("inlay hints settings" + testNameSuffix + mode.testNameSuffix) {
+      val project            = Project(mode, scalaVersion, jvm, serverOpt)
+      val client             = new MockLanguageClient {}
+      val clientCapabilities = new l.ClientCapabilities
+      clientCapabilities.setWorkspace {
+        val cap = new l.WorkspaceClientCapabilities
+        cap.setInlayHint(new l.InlayHintWorkspaceCapabilities(true))
+        cap
+      }
+      project.run(
+        inlayHintsSource,
+        client = client,
+        clientCapabilities = clientCapabilities
+      ) { (workspace, driver, positions, sourceFile, osOpt) =>
+        val lspDriver = driver match {
+          case lsp: ServerDriver.Lsp => lsp
+          case other                 => sys.error(s"Expected an LSP driver, got $other")
+        }
+        val path = workspace / sourceFile
+
+        // none by default
+        expect(driver.inlayHints(path).isEmpty)
+
+        // VS Code sends the whole plasmon section, under its name
+        val refreshes = client.inlayHintsRefreshes
+        lspDriver.didChangeConfiguration(
+          com.google.gson.JsonParser.parseString(
+            """{"plasmon": {"inlayHints": {"inferredTypes": {"enable": true}}}}"""
+          )
+        )
+        expect(client.awaitInlayHintsRefresh(refreshes, baseTimeout))
+        checkTextFixture(
+          project.fixture("inlay-hints", "inlay-hints-settings.txt"),
+          inlayHintsText(driver.inlayHints(path)),
+          osOpt
+        )
+
+        // a successful compilation can change what the hints say
+        val refreshes0 = client.inlayHintsRefreshes
+        driver.compile(path)
+        expect(client.awaitInlayHintsRefresh(refreshes0, baseTimeout))
+      }
+    }
 }
 
 object LspFeaturesTests {
@@ -156,7 +233,12 @@ object LspFeaturesTests {
       fixtureDir / "plasmon/integration/lsp-features-tests" / feature /
         s"scala-${scalaVersion.label}" / s"jvm-${jvm.label}" / name
 
-    def run(objectBody: String, extraServerOpts: Seq[String] = Nil)(
+    def run(
+      objectBody: String,
+      extraServerOpts: Seq[String] = Nil,
+      client: l.services.LanguageClient = new MockLanguageClient {},
+      clientCapabilities: l.ClientCapabilities = new l.ClientCapabilities
+    )(
       f: (os.Path, ServerDriver, Positions, os.SubPath, Option[OutputStream]) => Unit
     ): Unit = {
       val source =
@@ -171,6 +253,8 @@ object LspFeaturesTests {
 
       withWorkspaceServerPositions(
         mode = mode,
+        client = client,
+        clientCapabilities = clientCapabilities,
         extraServerOpts = Seq("--jvm", jvm.value) ++ serverOpt ++ extraServerOpts,
         timeout = Some(buildTool.defaultTimeout)
       )(files*) {
@@ -247,6 +331,18 @@ object LspFeaturesTests {
           sys.error(s"Malformed semantic tokens: ${other.length} integers left")
       }
       ._3
+
+  /** One line per hint, with its position, kind and label */
+  def inlayHintsText(hints: Seq[l.InlayHint]): String =
+    hints
+      .map { hint =>
+        val label =
+          if (hint.getLabel.isLeft) hint.getLabel.getLeft
+          else hint.getLabel.getRight.asScala.map(_.getValue).mkString
+        val pos = hint.getPosition
+        s"${pos.getLine}:${pos.getCharacter} ${Option(hint.getKind).fold("-")(_.toString)} $label"
+      }
+      .mkString("", "\n", "\n")
 
   /** The text a range covers, in `content`. */
   def textAt(content: String, range: l.Range): String = {
