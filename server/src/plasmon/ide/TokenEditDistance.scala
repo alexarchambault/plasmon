@@ -364,7 +364,10 @@ object TokenEditDistance {
       pos: Position,
       offset: Int
     ): BinarySearch.ComparisonResult =
-      if (pos.contains(offset)) BinarySearch.Equal
+      // The empty token at the beginning of files doesn't contain anything: offset 0 is that of
+      // the first actual token, which might have changed
+      if (pos.start == 0 && pos.end == 0) BinarySearch.Smaller
+      else if (pos.contains(offset)) BinarySearch.Equal
       else if (pos.end <= offset) BinarySearch.Smaller
       else BinarySearch.Greater
 

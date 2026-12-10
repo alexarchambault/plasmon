@@ -304,15 +304,17 @@ class PlasmonBuildClientImpl(
   def onSyntaxError(
     module: GlobalSymbolIndex.Module,
     path: os.Path,
-    diags: List[l.Diagnostic]
+    diags: List[l.Diagnostic],
+    code: Option[String] = None
   ): Unit =
-    diagnostics.onSyntaxError(module, path, diags)
+    diagnostics.onSyntaxError(module, path, diags, code)
   def onPcDiagnostics(
     module: GlobalSymbolIndex.Module,
     path: os.Path,
-    diags: Seq[l.Diagnostic]
+    diags: Seq[l.Diagnostic],
+    code: Option[String] = None
   ): Unit =
-    diagnostics.onPcDiagnostics(module, path, diags)
+    diagnostics.onPcDiagnostics(module, path, diags, code)
 
   def close(): Unit = {
     for (taskId <- openTasks.asScala.toVector if openTasks.remove(taskId))

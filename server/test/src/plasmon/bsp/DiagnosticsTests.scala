@@ -252,6 +252,34 @@ class DiagnosticsTests extends munit.FunSuite {
     }
   }
 
+  test("diagnostics reported after their code changed are about the code that was checked") {
+    withSetup { setup =>
+      import setup.*
+      val message = "Not found: p"
+
+      // the presentation compiler type checks "p", and reports once users typed more
+      buffers.put(file, "pla", 3)
+      diagnostics.onPcDiagnostics(
+        module,
+        file,
+        Seq(diagnostic(Range(0, 0, 0, 1), message, "Scala 3 presentation compiler")),
+        Some("p")
+      )
+      // its code changed since then: no telling if it's still there
+      assertEquals(latestDiags(), (Nil, Some(3)))
+
+      // same for the parser
+      buffers.put(file, "object Foo {\n  val n =\n}\n// a comment\n", 4)
+      diagnostics.onSyntaxError(
+        module,
+        file,
+        List(diagnostic(Range(2, 0, 2, 1), "expression expected", "scalameta")),
+        Some("object Foo {\n  val n =\n}\n")
+      )
+      assertEquals(latestDiags(), (Seq((Range(2, 0, 2, 1), "expression expected")), Some(4)))
+    }
+  }
+
   test("build server diagnostics of former versions of the code point to the nearest code") {
     withSetup { setup =>
       import setup.*

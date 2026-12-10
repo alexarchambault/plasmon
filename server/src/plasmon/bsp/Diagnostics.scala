@@ -77,10 +77,21 @@ private final class Diagnostics(
     }
   }
 
+  /** The code diagnostics are about: `code` if it's known, else what's in the buffer */
+  private def snapshotOf(path: os.Path, code: Option[String]): Input.VirtualFile =
+    code match {
+      case Some(code0) => Input.VirtualFile(path.toNIO.toUri.toASCIIString, code0)
+      case None        => path.toInputFromBuffers(buffers)
+    }
+
+  /** @param code
+    *   the code that was parsed, if known (the buffer may have changed since then)
+    */
   def onSyntaxError(
     module: GlobalSymbolIndex.Module,
     path: os.Path,
-    diags: List[l.Diagnostic]
+    diags: List[l.Diagnostic],
+    code: Option[String] = None
   ): Unit =
     if (diags.isEmpty) {
       syntaxErrorSnapshots.remove(path)
@@ -88,16 +99,19 @@ private final class Diagnostics(
         publishDiagnostics(path, Some(Type.Syntax)) // Remove old syntax error
     }
     else {
-      // the parser just parsed what's in the buffer
-      syntaxErrorSnapshots(path) = path.toInputFromBuffers(buffers)
+      syntaxErrorSnapshots(path) = snapshotOf(path, code)
       syntaxError(path) = diags.map((module, _))
       publishDiagnostics(path, Some(Type.Syntax))
     }
 
+  /** @param code
+    *   the code that was type checked, if known (the buffer may have changed since then)
+    */
   def onPcDiagnostics(
     module: GlobalSymbolIndex.Module,
     path: os.Path,
-    diags: Seq[l.Diagnostic]
+    diags: Seq[l.Diagnostic],
+    code: Option[String] = None
   ): Unit =
     if (diags.isEmpty) {
       pcDiagnosticsSnapshots.remove(path)
@@ -105,9 +119,7 @@ private final class Diagnostics(
         publishDiagnostics(path, Some(Type.PresentationCompiler))
     }
     else {
-      // presentation compilers only report diagnostics computed for what's in the buffer (see
-      // PresentationCompilers)
-      pcDiagnosticsSnapshots(path) = path.toInputFromBuffers(buffers)
+      pcDiagnosticsSnapshots(path) = snapshotOf(path, code)
       pcDiagnostics(path) = diags.map((module, _))
       publishDiagnostics(path, Some(Type.PresentationCompiler))
     }
