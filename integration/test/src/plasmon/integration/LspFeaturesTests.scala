@@ -1,5 +1,7 @@
 package plasmon.integration
 
+import com.eed3si9n.expecty.Expecty.expect
+import org.eclipse.lsp4j as l
 import plasmon.integration.TestUtil.*
 
 import java.io.OutputStream
@@ -72,6 +74,35 @@ class LspFeaturesTests extends PlasmonSuite {
           )
       }
     }
+
+  for {
+    (scalaVersion, serverOpt, jvm, testNameSuffix) <- scalaCliValues
+    mode                                           <- modes
+  }
+    test("selection range" + testNameSuffix + mode.testNameSuffix) {
+      val project = Project(mode, scalaVersion, jvm, serverOpt)
+      project.run(
+        """  val one = 1
+          |  def total = List(1, 2).map(n => n + o<1>ne).sum
+          |""".stripMargin
+      ) { (workspace, driver, positions, sourceFile, osOpt) =>
+        val ranges = driver.selectionRange(workspace / sourceFile, positions.lspPos(sourceFile, 1))
+        expect(ranges.length == 1)
+        // One line per range, from the innermost one outwards, with the code it selects
+        val content = positions.content(sourceFile)
+        val text = Iterator
+          .iterate(ranges.head)(_.getParent)
+          .takeWhile(_ != null)
+          .map { range =>
+            val start = range.getRange.getStart
+            val end   = range.getRange.getEnd
+            s"${start.getLine}:${start.getCharacter}-${end.getLine}:${end.getCharacter} " +
+              textAt(content, range.getRange).replace("\n", "\\n")
+          }
+          .mkString("", "\n", "\n")
+        checkTextFixture(project.fixture("selection-range", "selection-range-1.txt"), text, osOpt)
+      }
+    }
 }
 
 object LspFeaturesTests {
@@ -117,6 +148,14 @@ object LspFeaturesTests {
           f(workspace, driver, positions, sourceFile, osOpt)
       }
     }
+  }
+
+  /** The text a range covers, in `content`. */
+  def textAt(content: String, range: l.Range): String = {
+    val lineStarts = content.linesWithSeparators.scanLeft(0)(_ + _.length).toVector
+    def offset(pos: l.Position): Int =
+      math.min(content.length, lineStarts(pos.getLine) + pos.getCharacter)
+    content.substring(offset(range.getStart), offset(range.getEnd))
   }
 
 }

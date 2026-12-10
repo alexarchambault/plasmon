@@ -70,6 +70,7 @@ trait ServerDriver {
   def codeLens(path: os.Path): Seq[l.CodeLens]
   def documentHighlight(path: os.Path, pos: l.Position): Seq[l.DocumentHighlight]
   def typeDefinition(path: os.Path, pos: l.Position): Seq[l.Location]
+  def selectionRange(path: os.Path, pos: l.Position): Seq[l.SelectionRange]
 
   /** Waits for a build to report diagnostics for `path`, as the client would see them published. */
   def awaitDiagnostics(path: os.Path, timeout: FiniteDuration): l.PublishDiagnosticsParams
@@ -272,6 +273,13 @@ object ServerDriver {
         resp.getLeft.asScala.toSeq
       }
     }
+
+    def selectionRange(path: os.Path, pos: l.Position): Seq[l.SelectionRange] =
+      Option(
+        lsp.getTextDocumentService
+          .selectionRange(new l.SelectionRangeParams(identifier(path), List(pos).asJava))
+          .get()
+      ).toSeq.flatMap(_.asScala.toSeq)
 
     def awaitDiagnostics(path: os.Path, timeout: FiniteDuration): l.PublishDiagnosticsParams =
       client match {
@@ -487,6 +495,11 @@ object ServerDriver {
     def typeDefinition(path: os.Path, pos: l.Position): Seq[l.Location] =
       json(classOf[Array[l.Location]])(
         Seq[os.Shellable]("lsp", "type-definition", "--json") ++ position(pos) :+ path*
+      ).toSeq
+
+    def selectionRange(path: os.Path, pos: l.Position): Seq[l.SelectionRange] =
+      json(classOf[Array[l.SelectionRange]])(
+        Seq[os.Shellable]("lsp", "selection-range", "--json") ++ position(pos) :+ path*
       ).toSeq
 
     def awaitDiagnostics(path: os.Path, timeout: FiniteDuration): l.PublishDiagnosticsParams = {
