@@ -1,0 +1,8 @@
+5:38-5:41 one
+5:34-5:41 n + one
+5:29-5:41 n => n + one
+5:14-5:42 List(1, 2).map(n => n + one)
+5:14-5:46 List(1, 2).map(n => n + one).sum
+5:2-5:46 def total = List(1, 2).map(n => n + one).sum
+3:11-6:1 {\n  val one = 1\n  def total = List(1, 2).map(n => n + one).sum\n}
+3:0-6:1 object Foo {\n  val one = 1\n  def total = List(1, 2).map(n => n + one).sum\n}
