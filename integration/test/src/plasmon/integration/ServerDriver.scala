@@ -69,6 +69,7 @@ trait ServerDriver {
   def signatureHelp(path: os.Path, pos: l.Position): l.SignatureHelp
   def codeLens(path: os.Path): Seq[l.CodeLens]
   def documentHighlight(path: os.Path, pos: l.Position): Seq[l.DocumentHighlight]
+  def typeDefinition(path: os.Path, pos: l.Position): Seq[l.Location]
 
   /** Waits for a build to report diagnostics for `path`, as the client would see them published. */
   def awaitDiagnostics(path: os.Path, timeout: FiniteDuration): l.PublishDiagnosticsParams
@@ -260,6 +261,17 @@ object ServerDriver {
           .documentHighlight(new l.DocumentHighlightParams(identifier(path), pos))
           .get()
       ).toSeq.flatMap(_.asScala.toSeq)
+
+    def typeDefinition(path: os.Path, pos: l.Position): Seq[l.Location] = {
+      val resp = lsp.getTextDocumentService
+        .typeDefinition(new l.TypeDefinitionParams(identifier(path), pos))
+        .get()
+      if (resp == null) Nil
+      else {
+        assert(resp.isLeft, s"Expected locations, got location links ($resp)")
+        resp.getLeft.asScala.toSeq
+      }
+    }
 
     def awaitDiagnostics(path: os.Path, timeout: FiniteDuration): l.PublishDiagnosticsParams =
       client match {
@@ -470,6 +482,11 @@ object ServerDriver {
     def documentHighlight(path: os.Path, pos: l.Position): Seq[l.DocumentHighlight] =
       json(classOf[Array[l.DocumentHighlight]])(
         Seq[os.Shellable]("lsp", "document-highlight", "--json") ++ position(pos) :+ path*
+      ).toSeq
+
+    def typeDefinition(path: os.Path, pos: l.Position): Seq[l.Location] =
+      json(classOf[Array[l.Location]])(
+        Seq[os.Shellable]("lsp", "type-definition", "--json") ++ position(pos) :+ path*
       ).toSeq
 
     def awaitDiagnostics(path: os.Path, timeout: FiniteDuration): l.PublishDiagnosticsParams = {
