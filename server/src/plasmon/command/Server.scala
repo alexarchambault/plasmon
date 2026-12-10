@@ -78,6 +78,7 @@ object Server extends caseapp.Command[ServerOptions] {
     Diagnostics,
     Exit,
     InteractiveUnload,
+    LspCodeAction,
     LspCodeLens,
     LspCompletion,
     LspDefinition,
@@ -536,6 +537,11 @@ object Server extends caseapp.Command[ServerOptions] {
         cap.setTypeDefinitionProvider(true)
         cap.setSelectionRangeProvider(true)
         cap.setInlayHintProvider(true)
+        cap.setCodeActionProvider {
+          val options = new l.CodeActionOptions(List(l.CodeActionKind.QuickFix).asJava)
+          options.setResolveProvider(false)
+          options
+        }
         cap.setRenameProvider(new l.RenameOptions(true))
         cap.setSemanticTokensProvider {
           val options = new l.SemanticTokensWithRegistrationOptions(h.SemanticTokens.legend)
@@ -703,6 +709,7 @@ object Server extends caseapp.Command[ServerOptions] {
         h.SemanticTokens.handlers(server, pools.cancelTokensEces),
         h.InlayHints.handlers(server, pools.cancelTokensEces),
         h.Rename.handlers(server, pools.cancelTokensEces),
+        h.CodeActions.handlers(server, pools.cancelTokensEces),
         h.ontypefmt.OnTypeFormatting.handlers(server, server.pools.onTypeFormattingEc),
         h.PlasmonCommands.handlers(server, indexer, pools),
         h.Mode.handlers(autoMode),
