@@ -1,0 +1,41 @@
+[
+  {
+    "range": {
+      "start": {
+        "line": 4,
+        "character": 6
+      },
+      "end": {
+        "line": 4,
+        "character": 11
+      }
+    },
+    "kind": "Write"
+  },
+  {
+    "range": {
+      "start": {
+        "line": 5,
+        "character": 14
+      },
+      "end": {
+        "line": 5,
+        "character": 19
+      }
+    },
+    "kind": "Read"
+  },
+  {
+    "range": {
+      "start": {
+        "line": 5,
+        "character": 25
+      },
+      "end": {
+        "line": 5,
+        "character": 30
+      }
+    },
+    "kind": "Read"
+  }
+]
