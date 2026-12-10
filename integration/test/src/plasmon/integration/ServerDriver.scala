@@ -68,6 +68,7 @@ trait ServerDriver {
   def completion(path: os.Path, pos: l.Position): l.CompletionList
   def signatureHelp(path: os.Path, pos: l.Position): l.SignatureHelp
   def codeLens(path: os.Path): Seq[l.CodeLens]
+  def documentHighlight(path: os.Path, pos: l.Position): Seq[l.DocumentHighlight]
 
   /** Waits for a build to report diagnostics for `path`, as the client would see them published. */
   def awaitDiagnostics(path: os.Path, timeout: FiniteDuration): l.PublishDiagnosticsParams
@@ -250,6 +251,13 @@ object ServerDriver {
       Option(
         lsp.getTextDocumentService
           .codeLens(new l.CodeLensParams(identifier(path)))
+          .get()
+      ).toSeq.flatMap(_.asScala.toSeq)
+
+    def documentHighlight(path: os.Path, pos: l.Position): Seq[l.DocumentHighlight] =
+      Option(
+        lsp.getTextDocumentService
+          .documentHighlight(new l.DocumentHighlightParams(identifier(path), pos))
           .get()
       ).toSeq.flatMap(_.asScala.toSeq)
 
@@ -458,6 +466,11 @@ object ServerDriver {
 
     def codeLens(path: os.Path): Seq[l.CodeLens] =
       json(classOf[Array[l.CodeLens]])("lsp", "code-lens", "--json", path).toSeq
+
+    def documentHighlight(path: os.Path, pos: l.Position): Seq[l.DocumentHighlight] =
+      json(classOf[Array[l.DocumentHighlight]])(
+        Seq[os.Shellable]("lsp", "document-highlight", "--json") ++ position(pos) :+ path*
+      ).toSeq
 
     def awaitDiagnostics(path: os.Path, timeout: FiniteDuration): l.PublishDiagnosticsParams = {
       val deadline = System.currentTimeMillis() + timeout.toMillis
