@@ -220,6 +220,93 @@ class LspFeaturesTests extends PlasmonSuite {
       renameTest(mode, scalaVersion, jvm, serverOpt)
     }
 
+  // One error per test: compilers can stop at the first errors (Scala 3 gets to the missing
+  // members only when all names were found)
+  /** An error, from <1> to <2> in `body`, and the code actions for it
+    *
+    * @param scala2Error
+    *   the error as the Scala 2 compiler reports it
+    * @param scala3Error
+    *   the error as the Scala 3 compiler reports it
+    * @param pcReportsIt
+    *   whether presentation compilers for Scala 3 report it too (those for Scala 2 report nothing)
+    */
+  private final case class CodeActionsCase(
+    name: String,
+    body: String,
+    scala2Error: String,
+    scala3Error: String,
+    pcReportsIt: Boolean
+  )
+  private val codeActionsCases = Seq(
+    CodeActionsCase(
+      "import missing symbol",
+      "  def later = <1>Future<2>.successful(1)\n",
+      "not found: value Future",
+      "Not found: Future",
+      pcReportsIt = true
+    ),
+    CodeActionsCase(
+      "implement abstract members",
+      "  val task = new <1>Runnable {}<2>\n",
+      "object creation impossible, since method run in trait Runnable of type ()Unit is not defined",
+      "object creation impossible, since def run(): Unit in trait Runnable is not defined",
+      // reported by RefChecks, a phase presentation compilers don't run
+      pcReportsIt = false
+    )
+  )
+
+  for {
+    (scalaVersion, serverOpt, jvm, testNameSuffix) <- scalaCliValues
+    codeActionsCase                                <- codeActionsCases
+    // The 2.13-compat presentation compiler is a Scala 3 one
+    pcReportsIt = codeActionsCase.pcReportsIt &&
+      (scalaVersion.label == "3" || scalaVersion.label.endsWith("-compat"))
+    // The command line relies on the presentation compiler reporting the error here, with no
+    // build server to report it
+    mode <- if (pcReportsIt) modes else lspOnlyModes
+  }
+    test(s"code actions ${codeActionsCase.name}" + testNameSuffix + mode.testNameSuffix) {
+      val project = Project(mode, scalaVersion, jvm, serverOpt)
+      project.run(codeActionsCase.body) { (workspace, driver, positions, sourceFile, osOpt) =>
+        val path = workspace / sourceFile
+
+        // What an editor would get, and pass along with its requests. The build server would
+        // report the errors, but builds are replayed here, with no diagnostics.
+        val diagnostics = driver match {
+          case _: ServerDriver.Lsp if !pcReportsIt =>
+            val error =
+              if (scalaVersion.label == "3") codeActionsCase.scala3Error
+              else codeActionsCase.scala2Error
+            val diag = new l.Diagnostic(
+              new l.Range(positions.lspPos(sourceFile, 1), positions.lspPos(sourceFile, 2)),
+              error
+            )
+            diag.setSeverity(l.DiagnosticSeverity.Error)
+            Seq(diag)
+          case lsp: ServerDriver.Lsp =>
+            lsp.executeCommand("plasmon/enablePcDiagnostics", java.lang.Boolean.TRUE)
+            lsp.didOpen(path, 0, os.read(path))
+            lsp.awaitDiagnostics(path, baseTimeout).getDiagnostics.asScala.toSeq
+          case _: ServerDriver.Cli =>
+            Nil
+        }
+
+        val line  = positions.lspPos(sourceFile, 1).getLine
+        val range = new l.Range(new l.Position(line, 0), new l.Position(line + 1, 0))
+
+        val actions = driver.codeActions(path, range, diagnostics)
+        checkTextFixture(
+          project.fixture("code-actions", codeActionsCase.name.replace(' ', '-') + ".txt"),
+          codeActionsText(actions),
+          osOpt
+        )
+
+        // Not asked for
+        expect(driver.codeActions(path, range, diagnostics, only = Seq("refactor")).isEmpty)
+      }
+    }
+
   private def renameTest(
     mode: TestMode,
     scalaVersion: Labelled[String],
@@ -415,6 +502,24 @@ object LspFeaturesTests {
           sys.error(s"Malformed semantic tokens: ${other.length} integers left")
       }
       ._3
+
+  /** Code actions, with their kind, title and edits */
+  def codeActionsText(actions: Seq[l.CodeAction]): String =
+    actions
+      .map { action =>
+        val edits = Option(action.getEdit)
+          .flatMap(edit => Option(edit.getChanges))
+          .toSeq
+          .flatMap(_.asScala.values.flatMap(_.asScala))
+          .map { edit =>
+            val start = edit.getRange.getStart
+            val end   = edit.getRange.getEnd
+            s"  ${start.getLine}:${start.getCharacter}-${end.getLine}:${end.getCharacter} " +
+              pprint.Util.literalize(edit.getNewText)
+          }
+        (s"${action.getKind} ${action.getTitle}" +: edits).mkString("\n")
+      }
+      .mkString("", "\n", "\n")
 
   /** One line per hint, with its position, kind and label */
   def inlayHintsText(hints: Seq[l.InlayHint]): String =

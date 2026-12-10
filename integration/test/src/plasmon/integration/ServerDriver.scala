@@ -78,6 +78,18 @@ trait ServerDriver {
   /** The inlay hints of the whole file. */
   def inlayHints(path: os.Path): Seq[l.InlayHint]
 
+  /** The code actions of a range
+    *
+    * `diagnostics` are those an editor would pass along, the ones it was sent for the file. The
+    * command line has the presentation compiler type check the file instead.
+    */
+  def codeActions(
+    path: os.Path,
+    range: l.Range,
+    diagnostics: Seq[l.Diagnostic],
+    only: Seq[String] = Nil
+  ): Seq[l.CodeAction]
+
   /** The range of the symbol to rename at `pos`, if it can be renamed. */
   def prepareRename(path: os.Path, pos: l.Position): Option[l.Range]
 
@@ -309,6 +321,25 @@ object ServerDriver {
           .inlayHint(new l.InlayHintParams(identifier(path), range))
           .get()
       ).toSeq.flatMap(_.asScala.toSeq)
+    }
+
+    def codeActions(
+      path: os.Path,
+      range: l.Range,
+      diagnostics: Seq[l.Diagnostic],
+      only: Seq[String]
+    ): Seq[l.CodeAction] = {
+      val context = new l.CodeActionContext(diagnostics.asJava)
+      if (only.nonEmpty)
+        context.setOnly(only.asJava)
+      Option(
+        lsp.getTextDocumentService
+          .codeAction(new l.CodeActionParams(identifier(path), range, context))
+          .get()
+      ).toSeq.flatMap(_.asScala).map { either =>
+        assert(either.isRight, s"Expected a code action, got $either")
+        either.getRight
+      }
     }
 
     def prepareRename(path: os.Path, pos: l.Position): Option[l.Range] =
@@ -559,6 +590,25 @@ object ServerDriver {
       json(classOf[Array[l.SelectionRange]])(
         Seq[os.Shellable]("lsp", "selection-range", "--json") ++ position(pos) :+ path*
       ).toSeq
+
+    def codeActions(
+      path: os.Path,
+      range: l.Range,
+      diagnostics: Seq[l.Diagnostic],
+      only: Seq[String]
+    ): Seq[l.CodeAction] = {
+      val command = Seq[os.Shellable]("lsp", "code-action", "--json") ++
+        position(range.getStart) ++
+        Seq[os.Shellable](
+          "--end-line",
+          range.getEnd.getLine.toString,
+          "--end-col",
+          range.getEnd.getCharacter.toString
+        ) ++
+        only.flatMap(kind => Seq[os.Shellable]("--only", kind)) :+
+        (path: os.Shellable)
+      json(classOf[Array[l.CodeAction]])(command*).toSeq
+    }
 
     def prepareRename(path: os.Path, pos: l.Position): Option[l.Range] =
       Option(

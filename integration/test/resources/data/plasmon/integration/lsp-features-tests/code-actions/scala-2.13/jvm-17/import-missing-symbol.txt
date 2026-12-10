@@ -1,0 +1,2 @@
+quickfix Import 'Future' from package 'scala.concurrent'
+  2:0-2:0 "import scala.concurrent.Future\n"
