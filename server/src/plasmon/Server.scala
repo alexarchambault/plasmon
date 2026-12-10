@@ -340,13 +340,13 @@ final class Server(
     scala2Compat = scala2Compat,
     sourcepath = sourcepath,
     scala2PcHosts = scala2PcHosts,
-    emitDiagnostics = { (_, module, uri, diags, _) =>
+    emitDiagnostics = { (_, module, uri, diags, code, _) =>
       val path = uri.toOsPath
       bspData.inverseSources(path) match {
         case Some(targetId) =>
           bspData.buildClientOf(targetId) match {
             case Some(client) =>
-              client.onPcDiagnostics(module, path, diags)
+              client.onPcDiagnostics(module, path, diags, code)
             case None =>
               scribe.warn(
                 s"No build client found for target ${targetId.getUri} of $path that we got ${diags.length} diagnostic(s) for"

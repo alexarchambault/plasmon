@@ -79,6 +79,17 @@ trait MockLanguageClient extends LanguageClient with MockLanguageClient.Stuff
         .map(_.getDiagnostics.asScala.toSeq)
     }
 
+  /** The version of the document that the diagnostics published last for `path` are about, if they
+    * were published along with one
+    */
+  def latestDiagnosticsVersion(path: os.Path): Option[Int] =
+    lock.synchronized {
+      publishDiagnostics0
+        .findLast(params => os.Path(Paths.get(new URI(params.getUri))) == path)
+        .flatMap(params => Option(params.getVersion))
+        .map(_.intValue)
+    }
+
   /** Waits for the latest diagnostics published for `path` to satisfy `cond`, and returns them
     *
     * Unlike [[awaitDiagnostics]], this follows the diagnostics of a file as they get updated, and

@@ -15,11 +15,32 @@ import scala.meta.internal.mtags.{GlobalSymbolIndex, SourcePath}
 case class Buffers(
   map: TrieMap[os.Path, String] = TrieMap.empty
 ) {
-  def open: Iterable[os.Path]                = map.keys
-  def put(key: os.Path, value: String): Unit = map.put(key, value)
-  def get(key: os.Path): Option[String]      = map.get(key)
-  def remove(key: os.Path): Unit             = map.remove(key)
-  def contains(key: os.Path): Boolean        = map.contains(key)
+
+  /** Content of buffers along with their version, for those the editor gave a version */
+  private val versioned = TrieMap.empty[os.Path, (String, Int)]
+
+  def open: Iterable[os.Path] = map.keys
+  def put(key: os.Path, value: String): Unit = {
+    map.put(key, value)
+    versioned.remove(key)
+  }
+  def put(key: os.Path, value: String, version: Int): Unit = {
+    map.put(key, value)
+    versioned.put(key, (value, version))
+  }
+  def get(key: os.Path): Option[String] = map.get(key)
+
+  /** The content of a buffer, along with its version, if the editor gave one */
+  def getWithVersion(key: os.Path): Option[(String, Option[Int])] =
+    versioned.get(key) match {
+      case Some((value, version)) => Some((value, Some(version)))
+      case None                   => map.get(key).map((_, None))
+    }
+  def remove(key: os.Path): Unit = {
+    map.remove(key)
+    versioned.remove(key)
+  }
+  def contains(key: os.Path): Boolean = map.contains(key)
 
   def tokenEditDistance(
     module: GlobalSymbolIndex.Module,

@@ -37,6 +37,7 @@ object DocumentChange {
     // The editor may open a file that isn't on disk yet (new, unsaved file)
     val onDisk = if (os.isFile(path)) Some(os.read(path)) else None
     server.editorState.updateFocusedDocument(path, onDisk, content)
+    server.editorState.buffers.put(path, content, version)
     // Opening a document focuses it, as far as automatic mode is concerned
     for (autoMode <- server.autoModeOpt)
       autoMode.focused(path)
@@ -108,10 +109,14 @@ object DocumentChange {
   def didChange(
     server: Server,
     path: os.Path,
-    content: String
+    content: String,
+    version: Option[Int] = None
   ): Reactions = {
 
-    server.editorState.buffers.put(path, content)
+    version match {
+      case Some(version0) => server.editorState.buffers.put(path, content, version0)
+      case None           => server.editorState.buffers.put(path, content)
+    }
     PcDiagnostics.schedule(server, path)
 
     server.refreshStatus()
@@ -232,7 +237,8 @@ object DocumentChange {
           didChange(
             server,
             params.getTextDocument.getUri.osPathFromUri,
-            change.getText
+            change.getText,
+            Option(params.getTextDocument.getVersion).map(_.intValue)
           )
         )
     }

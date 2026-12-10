@@ -151,10 +151,14 @@ class PcDiagnosticsTests extends PlasmonSuite {
           // no request is sent: these diagnostics come from type checks run on changes only
           driver.didOpen(path, 0, scalaSource("zz"), 0, awaitTimeout)
           awaitPcDiags(client, path, Seq(Diag(4, 10, 4, 12, "Not found: zz")))
+          // published along with the version of the code they're about
+          expect(client.latestDiagnosticsVersion(path) == Some(0))
           driver.didChange(path, 1, scalaSource("qqqq"))
           awaitPcDiags(client, path, Seq(Diag(4, 10, 4, 14, "Not found: qqqq")))
+          expect(client.latestDiagnosticsVersion(path) == Some(1))
           driver.didChange(path, 2, scalaSource("n"))
           awaitPcDiags(client, path, Nil)
+          expect(client.latestDiagnosticsVersion(path) == Some(2))
       }
     }
 

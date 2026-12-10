@@ -115,11 +115,13 @@ class PresentationCompilers(
   scala2Compat: Boolean,
   sourcepath: Option[SourcepathMode],
   scala2PcHosts: Map[String, RemotePcHost],
+  // the code argument is the user code that was type checked, if known
   emitDiagnostics: (
     Scala3PresentationCompiler,
     GlobalSymbolIndex.Module,
     URI,
     Seq[l.Diagnostic],
+    Option[String],
     Logger
   ) => Unit
 )(implicit ec: ExecutionContextExecutorService)
@@ -1219,11 +1221,12 @@ class PresentationCompilers(
                   // versions of the code (by requests sent while it was being edited) can come
                   // after those of its current version: these are ignored. Told apart via the
                   // code that was type checked, as an empty list of diagnostics points to no code.
+                  val currentUserCode = buffers.get(mappedSourceOpt.fold(path)(_.userPath))
                   val currentCode = mappedSourceOpt match {
                     case Some(mappedSource) =>
-                      buffers.get(mappedSource.userPath).map(mappedSource.update(_)._1.value)
+                      currentUserCode.map(mappedSource.update(_)._1.value)
                     case None =>
-                      buffers.get(path)
+                      currentUserCode
                   }
                   val stale = currentCode.exists(_ != new String(source.content()))
                   if (stale)
@@ -1276,7 +1279,8 @@ class PresentationCompilers(
                             Some(lspDiag)
                         }
                     }
-                    emitDiagnostics(pc, targetId.module, diagUri, diags0, logger0)
+                    // not stale: currentUserCode is the code that was type checked
+                    emitDiagnostics(pc, targetId.module, diagUri, diags0, currentUserCode, logger0)
                   }
               }
             },

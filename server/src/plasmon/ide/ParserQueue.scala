@@ -38,12 +38,15 @@ class ParserQueue(
               try
                 elem.promise.complete {
                   Try {
-                    if (buffers.contains(elem.path))
-                      elem.buildClient.onSyntaxError(
-                        elem.module,
-                        elem.path,
-                        trees.didChange(elem.dialect, elem.path)
-                      )
+                    // the code parsed is the buffer's, if it didn't change while parsing (if it
+                    // did, the change queued another check, which reports the errors of the new
+                    // code)
+                    val before = buffers.get(elem.path)
+                    if (before.nonEmpty) {
+                      val diags = trees.didChange(elem.dialect, elem.path)
+                      if (buffers.get(elem.path) == before)
+                        elem.buildClient.onSyntaxError(elem.module, elem.path, diags, before)
+                    }
                   }
                 }
               catch {
