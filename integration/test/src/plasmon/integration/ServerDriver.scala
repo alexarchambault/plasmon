@@ -75,6 +75,9 @@ trait ServerDriver {
   /** `null` when there are none. */
   def semanticTokens(path: os.Path): l.SemanticTokens
 
+  /** The inlay hints of the whole file. */
+  def inlayHints(path: os.Path): Seq[l.InlayHint]
+
   /** Waits for a build to report diagnostics for `path`, as the client would see them published. */
   def awaitDiagnostics(path: os.Path, timeout: FiniteDuration): l.PublishDiagnosticsParams
 }
@@ -288,6 +291,20 @@ object ServerDriver {
       lsp.getTextDocumentService
         .semanticTokensFull(new l.SemanticTokensParams(identifier(path)))
         .get()
+
+    def inlayHints(path: os.Path): Seq[l.InlayHint] = {
+      val lineCount = os.read(path).linesWithSeparators.length
+      val range     = new l.Range(new l.Position(0, 0), new l.Position(lineCount, 0))
+      Option(
+        lsp.getTextDocumentService
+          .inlayHint(new l.InlayHintParams(identifier(path), range))
+          .get()
+      ).toSeq.flatMap(_.asScala.toSeq)
+    }
+
+    /** Sends the client settings, the way VS Code does for those of a section it synchronizes. */
+    def didChangeConfiguration(settings: com.google.gson.JsonElement): Unit =
+      lsp.getWorkspaceService.didChangeConfiguration(new l.DidChangeConfigurationParams(settings))
 
     def awaitDiagnostics(path: os.Path, timeout: FiniteDuration): l.PublishDiagnosticsParams =
       client match {
@@ -509,6 +526,9 @@ object ServerDriver {
       json(classOf[Array[l.SelectionRange]])(
         Seq[os.Shellable]("lsp", "selection-range", "--json") ++ position(pos) :+ path*
       ).toSeq
+
+    def inlayHints(path: os.Path): Seq[l.InlayHint] =
+      json(classOf[Array[l.InlayHint]])("lsp", "inlay-hints", "--json", path).toSeq
 
     def semanticTokens(path: os.Path): l.SemanticTokens =
       new Gson().fromJson(

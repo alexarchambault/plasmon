@@ -1,0 +1,9 @@
+7:20 Type : String
+7:12 Type : Int
+6:30 Type [Int]
+6:30 Parameter (using Int)
+6:16 Type : List[Int]
+5:18 Type [Int]
+5:10 Type : List[Int]
+4:27 Type [T]
+4:20 Type : List[T]

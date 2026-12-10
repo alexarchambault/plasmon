@@ -1,0 +1,5 @@
+7:20 Type : String
+7:12 Type : Int
+6:16 Type : List[Int]
+5:10 Type : List[Int]
+4:20 Type : List[T]

@@ -44,6 +44,9 @@ final case class ServerOptions(
   @HelpMessage("Where presentation compilers read the JDK classes from: ct-sym (default, the class signatures of the JDK's lib/ct.sym, there in any JDK with javac) or jmods (the .jmod files under jmods/, that JDKs built without JMODs like Temurin 24+ lack)")
   @ValueDescription("ct-sym|jmods")
     jdkClasses: Option[String] = None,
+  @HelpMessage("Kinds of inlay hints to show, comma-separated: all, or some of inferred-types, implicit-conversions, implicit-arguments, type-parameters, by-name-parameters, named-parameters, hints-in-pattern-match, closing-labels, hints-x-ray-mode (default: none). LSP clients can change them with the inlayHints initialization option, or the plasmon.inlayHints setting, in the format of the Metals one")
+  @ValueDescription("inferred-types,implicit-arguments,…")
+    inlayHints: Option[String] = None,
   @Hidden
   @HelpMessage("How sources are handed to the compiler with --sourcepath: logical (default, files listed one by one, packages read from package clauses) or classic (source roots laid out by package)")
     sourcepathMode: Option[String] = None

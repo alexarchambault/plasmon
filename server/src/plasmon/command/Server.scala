@@ -26,7 +26,7 @@ import plasmon.jsonrpc.{
 import plasmon.languageclient.PlasmonLanguageClient
 import plasmon.protocol
 import plasmon.protocol.CommandClient
-import plasmon.pc.{JdkClasses, SourcepathMode}
+import plasmon.pc.{InlayHintsOptions, JdkClasses, SourcepathMode}
 import plasmon.servercommand.*
 import plasmon.util.{ThreadUtil, TimerThreadsHack}
 import plasmon.watch.WatchEvent
@@ -86,6 +86,7 @@ object Server extends caseapp.Command[ServerOptions] {
     LspDidOpen,
     LspDocumentHighlight,
     LspHover,
+    LspInlayHints,
     LspSelectionRange,
     LspSemanticTokens,
     LspSignatureHelp,
@@ -335,6 +336,15 @@ object Server extends caseapp.Command[ServerOptions] {
       }
       scribe.info(s"JDK classes from: ${jdkClasses.id}")
 
+      val inlayHintsOptions = options.inlayHints.map(_.trim).filter(_.nonEmpty) match {
+        case None => InlayHintsOptions.empty
+        case Some(value) =>
+          InlayHintsOptions.parse(value) match {
+            case Left(err)    => sys.error(err)
+            case Right(value) => value
+          }
+      }
+
       val javaHome = options.javaHome.filter(_.trim.nonEmpty).map(os.Path(_, os.pwd))
         .getOrElse {
           val jvmId = options.jvm.map(_.trim).filter(_.nonEmpty).getOrElse(defaultJvmId)
@@ -436,6 +446,8 @@ object Server extends caseapp.Command[ServerOptions] {
         jdkClasses = jdkClasses
       )
 
+      server.inlayHintsOptions = inlayHintsOptions
+
       // Early on, so that the client hears of the logs that come before anything is served
       for (client <- hooks.client)
         server.setClient(client)
@@ -502,6 +514,9 @@ object Server extends caseapp.Command[ServerOptions] {
         workspaceOpt = updateWorkspaceOpt.orElse(workspaceOpt)
         server.setInitializeParams(params)
 
+        for (hintsOptions <- Option(params.getInitializationOptions).flatMap(h.InlayHints.settings))
+          server.inlayHintsOptions = server.inlayHintsOptions ++ hintsOptions
+
         val cap = new l.ServerCapabilities
         cap.setTextDocumentSync {
           val textDocumentSyncOptions = new l.TextDocumentSyncOptions
@@ -518,6 +533,7 @@ object Server extends caseapp.Command[ServerOptions] {
         cap.setDocumentHighlightProvider(true)
         cap.setTypeDefinitionProvider(true)
         cap.setSelectionRangeProvider(true)
+        cap.setInlayHintProvider(true)
         cap.setSemanticTokensProvider {
           val options = new l.SemanticTokensWithRegistrationOptions(h.SemanticTokens.legend)
           options.setFull(true)
@@ -682,6 +698,7 @@ object Server extends caseapp.Command[ServerOptions] {
         h.TypeDefinition.handlers(server, pools.cancelTokensEces),
         h.SelectionRange.handlers(server, pools.cancelTokensEces),
         h.SemanticTokens.handlers(server, pools.cancelTokensEces),
+        h.InlayHints.handlers(server, pools.cancelTokensEces),
         h.ontypefmt.OnTypeFormatting.handlers(server, server.pools.onTypeFormattingEc),
         h.PlasmonCommands.handlers(server, indexer, pools),
         h.Mode.handlers(autoMode),
@@ -699,9 +716,6 @@ object Server extends caseapp.Command[ServerOptions] {
                   server.fileWatcher.suspend()
                 }
             },
-            NotificationHandler.of[l.DidChangeConfigurationParams](
-              "workspace/didChangeConfiguration"
-            )((_, _) => ()),
             NotificationHandler.of[Object]("metals/didFocusTextDocument") { (param, _) =>
               // adapted from Metals didFocus stuff
               val uriOpt = param match {
