@@ -87,6 +87,7 @@ object Server extends caseapp.Command[ServerOptions] {
     LspDocumentHighlight,
     LspHover,
     LspSelectionRange,
+    LspSemanticTokens,
     LspSignatureHelp,
     LspTypeDefinition,
     ModuleList,
@@ -517,6 +518,12 @@ object Server extends caseapp.Command[ServerOptions] {
         cap.setDocumentHighlightProvider(true)
         cap.setTypeDefinitionProvider(true)
         cap.setSelectionRangeProvider(true)
+        cap.setSemanticTokensProvider {
+          val options = new l.SemanticTokensWithRegistrationOptions(h.SemanticTokens.legend)
+          options.setFull(true)
+          options.setRange(false)
+          options
+        }
         cap.setHoverProvider(true)
         cap.setCompletionProvider(new l.CompletionOptions(true, List(".", "*").asJava))
         cap.setCodeLensProvider(new l.CodeLensOptions(false))
@@ -674,6 +681,7 @@ object Server extends caseapp.Command[ServerOptions] {
         h.DocumentHighlight.handlers(server, pools.cancelTokensEces),
         h.TypeDefinition.handlers(server, pools.cancelTokensEces),
         h.SelectionRange.handlers(server, pools.cancelTokensEces),
+        h.SemanticTokens.handlers(server, pools.cancelTokensEces),
         h.ontypefmt.OnTypeFormatting.handlers(server, server.pools.onTypeFormattingEc),
         h.PlasmonCommands.handlers(server, indexer, pools),
         h.Mode.handlers(autoMode),

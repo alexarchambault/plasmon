@@ -72,6 +72,9 @@ trait ServerDriver {
   def typeDefinition(path: os.Path, pos: l.Position): Seq[l.Location]
   def selectionRange(path: os.Path, pos: l.Position): Seq[l.SelectionRange]
 
+  /** `null` when there are none. */
+  def semanticTokens(path: os.Path): l.SemanticTokens
+
   /** Waits for a build to report diagnostics for `path`, as the client would see them published. */
   def awaitDiagnostics(path: os.Path, timeout: FiniteDuration): l.PublishDiagnosticsParams
 }
@@ -280,6 +283,11 @@ object ServerDriver {
           .selectionRange(new l.SelectionRangeParams(identifier(path), List(pos).asJava))
           .get()
       ).toSeq.flatMap(_.asScala.toSeq)
+
+    def semanticTokens(path: os.Path): l.SemanticTokens =
+      lsp.getTextDocumentService
+        .semanticTokensFull(new l.SemanticTokensParams(identifier(path)))
+        .get()
 
     def awaitDiagnostics(path: os.Path, timeout: FiniteDuration): l.PublishDiagnosticsParams =
       client match {
@@ -501,6 +509,12 @@ object ServerDriver {
       json(classOf[Array[l.SelectionRange]])(
         Seq[os.Shellable]("lsp", "selection-range", "--json") ++ position(pos) :+ path*
       ).toSeq
+
+    def semanticTokens(path: os.Path): l.SemanticTokens =
+      new Gson().fromJson(
+        output("lsp", "semantic-tokens", "--json", path),
+        classOf[l.SemanticTokens]
+      )
 
     def awaitDiagnostics(path: os.Path, timeout: FiniteDuration): l.PublishDiagnosticsParams = {
       val deadline = System.currentTimeMillis() + timeout.toMillis

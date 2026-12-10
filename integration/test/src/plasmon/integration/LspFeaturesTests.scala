@@ -6,6 +6,8 @@ import plasmon.integration.TestUtil.*
 
 import java.io.OutputStream
 
+import scala.jdk.CollectionConverters.*
+
 /** The LSP language features answered by the presentation compiler alone, beyond hover, definition
   * and completion (see [[BasicTests]] and [[CompletionTests]] for these).
   *
@@ -103,6 +105,35 @@ class LspFeaturesTests extends PlasmonSuite {
         checkTextFixture(project.fixture("selection-range", "selection-range-1.txt"), text, osOpt)
       }
     }
+
+  for {
+    (scalaVersion, serverOpt, jvm, testNameSuffix) <- scalaCliValues
+    mode                                           <- modes
+  }
+    test("semantic tokens" + testNameSuffix + mode.testNameSuffix) {
+      val project = Project(mode, scalaVersion, jvm, serverOpt)
+      project.run(
+        """  /** The answer */
+          |  final val answer = 42
+          |  def twice(n: Int): String = s"${n * 2}"
+          |  var count: Long = answer.toLong
+          |""".stripMargin
+      ) { (workspace, driver, positions, sourceFile, osOpt) =>
+        val tokens = driver.semanticTokens(workspace / sourceFile)
+        expect(tokens != null)
+        // One line per token, with its position, type, modifiers, and the code it spans
+        val lines = positions.content(sourceFile).linesIterator.toVector
+        val text = decodeSemanticTokens(tokens)
+          .map { token =>
+            val modifiers =
+              if (token.modifiers.isEmpty) "" else token.modifiers.mkString(" [", ",", "]")
+            s"${token.line}:${token.col} ${token.tokenType}$modifiers " +
+              lines(token.line).slice(token.col, token.col + token.length)
+          }
+          .mkString("", "\n", "\n")
+        checkTextFixture(project.fixture("semantic-tokens", "semantic-tokens.txt"), text, osOpt)
+      }
+    }
 }
 
 object LspFeaturesTests {
@@ -149,6 +180,73 @@ object LspFeaturesTests {
       }
     }
   }
+
+  /** The token types and modifiers of the legend the server advertises (those of Metals) */
+  private val tokenTypes = Seq(
+    "namespace",
+    "type",
+    "class",
+    "enum",
+    "interface",
+    "struct",
+    "typeParameter",
+    "parameter",
+    "variable",
+    "property",
+    "enumMember",
+    "event",
+    "function",
+    "method",
+    "macro",
+    "keyword",
+    "modifier",
+    "comment",
+    "string",
+    "number",
+    "regexp",
+    "operator",
+    "decorator"
+  )
+  private val tokenModifiers = Seq(
+    "declaration",
+    "definition",
+    "readonly",
+    "static",
+    "deprecated",
+    "abstract",
+    "async",
+    "modification",
+    "documentation",
+    "defaultLibrary"
+  )
+
+  final case class SemanticToken(
+    line: Int,
+    col: Int,
+    length: Int,
+    tokenType: String,
+    modifiers: Seq[String]
+  )
+
+  /** Semantic tokens with absolute positions and names, rather than LSP's relative integers */
+  def decodeSemanticTokens(tokens: l.SemanticTokens): Seq[SemanticToken] =
+    tokens.getData.asScala.map(_.intValue).toVector.grouped(5)
+      .foldLeft((0, 0, Vector.empty[SemanticToken])) {
+        case ((line0, col0, acc), Vector(deltaLine, deltaCol, length, tpe, mods)) =>
+          val line = line0 + deltaLine
+          val col  = if (deltaLine == 0) col0 + deltaCol else deltaCol
+          val token = SemanticToken(
+            line,
+            col,
+            length,
+            tokenTypes.lift(tpe).getOrElse(tpe.toString),
+            tokenModifiers.indices.filter(idx => (mods & (1 << idx)) != 0).map(tokenModifiers)
+          )
+          (line, col, acc :+ token)
+        case (_, other) =>
+          sys.error(s"Malformed semantic tokens: ${other.length} integers left")
+      }
+      ._3
 
   /** The text a range covers, in `content`. */
   def textAt(content: String, range: l.Range): String = {
