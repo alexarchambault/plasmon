@@ -1,0 +1,32 @@
+0:0 comment //>
+0:4 keyword using
+0:10 variable [readonly] scala
+0:16 string 3.10.0
+1:0 comment //>
+1:4 keyword using
+1:10 variable [readonly] jvm
+1:14 string temurin:17.0.7
+3:0 keyword object
+3:7 class Foo
+4:2 comment /** The answer */
+5:2 modifier final
+5:8 keyword val
+5:12 variable [definition,readonly] answer
+5:21 number 42
+6:2 keyword def
+6:6 method [definition] twice
+6:12 parameter [declaration,readonly] n
+6:15 class [abstract] Int
+6:21 type String
+6:30 keyword s
+6:31 string "
+6:32 keyword $
+6:34 parameter [readonly] n
+6:36 method *
+6:38 number 2
+6:40 string "
+7:2 keyword var
+7:6 variable [definition] count
+7:13 class [abstract] Long
+7:20 variable [readonly] answer
+7:27 method toLong

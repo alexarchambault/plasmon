@@ -193,6 +193,32 @@ trait MockLanguageClient extends LanguageClient with MockLanguageClient.Stuff
     }
   }
 
+  private var inlayHintsRefreshes0 = 0
+
+  /** Counts the times the server asked for inlay hints to be queried again. */
+  override def refreshInlayHints(): CompletableFuture[Void] =
+    lock.synchronized {
+      inlayHintsRefreshes0 += 1
+      lock.notifyAll()
+      CompletableFuture.completedFuture(null)
+    }
+
+  def inlayHintsRefreshes: Int =
+    lock.synchronized(inlayHintsRefreshes0)
+
+  /** Waits for the server to ask for inlay hints to be refreshed more than `since` times. */
+  def awaitInlayHintsRefresh(since: Int, timeout: FiniteDuration): Boolean = {
+    val deadline = System.currentTimeMillis() + timeout.toMillis
+    lock.synchronized {
+      var remaining = deadline - System.currentTimeMillis()
+      while (inlayHintsRefreshes0 <= since && remaining > 0L) {
+        lock.wait(remaining)
+        remaining = deadline - System.currentTimeMillis()
+      }
+      inlayHintsRefreshes0 > since
+    }
+  }
+
   def plasmonLog(message: Object): Unit = ()
 
   def statusUpdate(uri: String, updates: JList[Object]): Unit = ()

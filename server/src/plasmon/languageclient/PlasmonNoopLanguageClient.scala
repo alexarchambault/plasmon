@@ -26,6 +26,12 @@ abstract class PlasmonNoopLanguageClient extends PlasmonLanguageClient {
   override def refreshCodeLenses(): CompletableFuture[Void] =
     CompletableFuture.completedFuture(null)
 
+  override def refreshInlayHints(): CompletableFuture[Void] =
+    CompletableFuture.completedFuture(null)
+
+  override def refreshSemanticTokens(): CompletableFuture[Void] =
+    CompletableFuture.completedFuture(null)
+
   override def statusUpdate(uri: String, update: JList[PlasmonLanguageClient.StatusUpdate]): Unit =
     ()
   override def log(message: PlasmonLanguageClient.LogMessage): Unit = ()

@@ -388,7 +388,8 @@ class PresentationCompilers(
 
   def inlayHints(
     params: l.InlayHintParams,
-    token: CancelToken
+    token: CancelToken,
+    options: InlayHintsOptions
   ): Future[JList[l.InlayHint]] =
     withPCAndAdjustLsp(params) { (pc0, pos, adjust) =>
       def inlayHintsFallback(
@@ -441,7 +442,6 @@ class PresentationCompilers(
           token,
           outlineFilesProvider.getOutlineFiles(pc0.buildTargetId())
         )
-      val options = InlayHintsOptions(Map.empty)
       val pcParams = CompilerInlayHintsParams(
         rangeParams,
         inferredTypes = options.inferredType,

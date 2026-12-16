@@ -68,6 +68,36 @@ trait ServerDriver {
   def completion(path: os.Path, pos: l.Position): l.CompletionList
   def signatureHelp(path: os.Path, pos: l.Position): l.SignatureHelp
   def codeLens(path: os.Path): Seq[l.CodeLens]
+  def documentHighlight(path: os.Path, pos: l.Position): Seq[l.DocumentHighlight]
+  def typeDefinition(path: os.Path, pos: l.Position): Seq[l.Location]
+  def selectionRange(path: os.Path, pos: l.Position): Seq[l.SelectionRange]
+
+  /** `null` when there are none. */
+  def semanticTokens(path: os.Path): l.SemanticTokens
+
+  /** The inlay hints of the whole file. */
+  def inlayHints(path: os.Path): Seq[l.InlayHint]
+
+  /** The code actions of a range
+    *
+    * `diagnostics` are those an editor would pass along, the ones it was sent for the file. The
+    * command line has the presentation compiler type check the file instead.
+    */
+  def codeActions(
+    path: os.Path,
+    range: l.Range,
+    diagnostics: Seq[l.Diagnostic],
+    only: Seq[String] = Nil
+  ): Seq[l.CodeAction]
+
+  /** The range of the symbol to rename at `pos`, if it can be renamed. */
+  def prepareRename(path: os.Path, pos: l.Position): Option[l.Range]
+
+  /** Renames the symbol at `pos`, and applies the resulting edit to the files on disk.
+    *
+    * Left when the server refused.
+    */
+  def rename(path: os.Path, pos: l.Position, newName: String): Either[String, l.WorkspaceEdit]
 
   /** Waits for a build to report diagnostics for `path`, as the client would see them published. */
   def awaitDiagnostics(path: os.Path, timeout: FiniteDuration): l.PublishDiagnosticsParams
@@ -252,6 +282,93 @@ object ServerDriver {
           .codeLens(new l.CodeLensParams(identifier(path)))
           .get()
       ).toSeq.flatMap(_.asScala.toSeq)
+
+    def documentHighlight(path: os.Path, pos: l.Position): Seq[l.DocumentHighlight] =
+      Option(
+        lsp.getTextDocumentService
+          .documentHighlight(new l.DocumentHighlightParams(identifier(path), pos))
+          .get()
+      ).toSeq.flatMap(_.asScala.toSeq)
+
+    def typeDefinition(path: os.Path, pos: l.Position): Seq[l.Location] = {
+      val resp = lsp.getTextDocumentService
+        .typeDefinition(new l.TypeDefinitionParams(identifier(path), pos))
+        .get()
+      if (resp == null) Nil
+      else {
+        assert(resp.isLeft, s"Expected locations, got location links ($resp)")
+        resp.getLeft.asScala.toSeq
+      }
+    }
+
+    def selectionRange(path: os.Path, pos: l.Position): Seq[l.SelectionRange] =
+      Option(
+        lsp.getTextDocumentService
+          .selectionRange(new l.SelectionRangeParams(identifier(path), List(pos).asJava))
+          .get()
+      ).toSeq.flatMap(_.asScala.toSeq)
+
+    def semanticTokens(path: os.Path): l.SemanticTokens =
+      lsp.getTextDocumentService
+        .semanticTokensFull(new l.SemanticTokensParams(identifier(path)))
+        .get()
+
+    def inlayHints(path: os.Path): Seq[l.InlayHint] = {
+      val lineCount = os.read(path).linesWithSeparators.length
+      val range     = new l.Range(new l.Position(0, 0), new l.Position(lineCount, 0))
+      Option(
+        lsp.getTextDocumentService
+          .inlayHint(new l.InlayHintParams(identifier(path), range))
+          .get()
+      ).toSeq.flatMap(_.asScala.toSeq)
+    }
+
+    def codeActions(
+      path: os.Path,
+      range: l.Range,
+      diagnostics: Seq[l.Diagnostic],
+      only: Seq[String]
+    ): Seq[l.CodeAction] = {
+      val context = new l.CodeActionContext(diagnostics.asJava)
+      if (only.nonEmpty)
+        context.setOnly(only.asJava)
+      Option(
+        lsp.getTextDocumentService
+          .codeAction(new l.CodeActionParams(identifier(path), range, context))
+          .get()
+      ).toSeq.flatMap(_.asScala).map { either =>
+        assert(either.isRight, s"Expected a code action, got $either")
+        either.getRight
+      }
+    }
+
+    def prepareRename(path: os.Path, pos: l.Position): Option[l.Range] =
+      Option(
+        lsp.getTextDocumentService
+          .prepareRename(new l.PrepareRenameParams(identifier(path), pos))
+          .get()
+      ).map { resp =>
+        assert(resp.isFirst, s"Expected a range, got $resp")
+        resp.getFirst
+      }
+
+    def rename(path: os.Path, pos: l.Position, newName: String): Either[String, l.WorkspaceEdit] =
+      try {
+        val edit = lsp.getTextDocumentService
+          .rename(new l.RenameParams(identifier(path), pos, newName))
+          .get()
+        WorkspaceEdits.applyToDisk(edit)
+        Right(edit)
+      }
+      catch {
+        case e: java.util.concurrent.ExecutionException
+            if e.getCause.isInstanceOf[org.eclipse.lsp4j.jsonrpc.ResponseErrorException] =>
+          Left(e.getCause.getMessage)
+      }
+
+    /** Sends the client settings, the way VS Code does for those of a section it synchronizes. */
+    def didChangeConfiguration(settings: com.google.gson.JsonElement): Unit =
+      lsp.getWorkspaceService.didChangeConfiguration(new l.DidChangeConfigurationParams(settings))
 
     def awaitDiagnostics(path: os.Path, timeout: FiniteDuration): l.PublishDiagnosticsParams =
       client match {
@@ -458,6 +575,67 @@ object ServerDriver {
 
     def codeLens(path: os.Path): Seq[l.CodeLens] =
       json(classOf[Array[l.CodeLens]])("lsp", "code-lens", "--json", path).toSeq
+
+    def documentHighlight(path: os.Path, pos: l.Position): Seq[l.DocumentHighlight] =
+      json(classOf[Array[l.DocumentHighlight]])(
+        Seq[os.Shellable]("lsp", "document-highlight", "--json") ++ position(pos) :+ path*
+      ).toSeq
+
+    def typeDefinition(path: os.Path, pos: l.Position): Seq[l.Location] =
+      json(classOf[Array[l.Location]])(
+        Seq[os.Shellable]("lsp", "type-definition", "--json") ++ position(pos) :+ path*
+      ).toSeq
+
+    def selectionRange(path: os.Path, pos: l.Position): Seq[l.SelectionRange] =
+      json(classOf[Array[l.SelectionRange]])(
+        Seq[os.Shellable]("lsp", "selection-range", "--json") ++ position(pos) :+ path*
+      ).toSeq
+
+    def codeActions(
+      path: os.Path,
+      range: l.Range,
+      diagnostics: Seq[l.Diagnostic],
+      only: Seq[String]
+    ): Seq[l.CodeAction] = {
+      val command = Seq[os.Shellable]("lsp", "code-action", "--json") ++
+        position(range.getStart) ++
+        Seq[os.Shellable](
+          "--end-line",
+          range.getEnd.getLine.toString,
+          "--end-col",
+          range.getEnd.getCharacter.toString
+        ) ++
+        only.flatMap(kind => Seq[os.Shellable]("--only", kind)) :+
+        (path: os.Shellable)
+      json(classOf[Array[l.CodeAction]])(command*).toSeq
+    }
+
+    def prepareRename(path: os.Path, pos: l.Position): Option[l.Range] =
+      Option(
+        json(classOf[l.Range])(
+          Seq[os.Shellable]("lsp", "prepare-rename", "--json") ++ position(pos) :+ path*
+        )
+      )
+
+    // The command applies the edit itself
+    def rename(path: os.Path, pos: l.Position, newName: String): Either[String, l.WorkspaceEdit] = {
+      val command = Seq[os.Shellable]("lsp", "rename", "--json", "--new-name", newName) ++
+        position(pos) :+ (path: os.Shellable)
+      try Right(new Gson().fromJson(output(command*), classOf[l.WorkspaceEdit]))
+      catch {
+        case e: Exception if e.getCause.isInstanceOf[os.SubprocessException] =>
+          Left(e.getMessage)
+      }
+    }
+
+    def inlayHints(path: os.Path): Seq[l.InlayHint] =
+      json(classOf[Array[l.InlayHint]])("lsp", "inlay-hints", "--json", path).toSeq
+
+    def semanticTokens(path: os.Path): l.SemanticTokens =
+      new Gson().fromJson(
+        output("lsp", "semantic-tokens", "--json", path),
+        classOf[l.SemanticTokens]
+      )
 
     def awaitDiagnostics(path: os.Path, timeout: FiniteDuration): l.PublishDiagnosticsParams = {
       val deadline = System.currentTimeMillis() + timeout.toMillis
