@@ -42,7 +42,10 @@ test('completions', async ({ vscode }) => {
 test('diagnostics follow compilation errors', async ({ vscode }) => {
   await vscode.insertLineAfter(10, '    val n: Int = "foo"')
   await vscode.save()
-  await vscode.waitForPlasmonStatus(/Compilation failed/)
+  // Presentation compiler errors take precedence over the build result in the status bar. As
+  // VSCode asks for semantic tokens after the build, the presentation compiler may report the
+  // error again once the build is done.
+  await vscode.waitForPlasmonStatus(/Compilation failed|Presentation compiler errors/)
   expect((await vscode.waitForProblems(p => p.errors > 0)).errors).toBe(1)
 
   await vscode.deleteLine(11)

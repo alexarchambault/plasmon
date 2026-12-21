@@ -1147,6 +1147,26 @@ object PlasmonEnrichments {
       opt.getOrElse(false)
     }
 
+    def inlayHintRefreshSupport: Boolean = {
+      val opt: Option[Boolean] = for {
+        capabilities   <- Option(params.getCapabilities)
+        workspace      <- Option(capabilities.getWorkspace)
+        inlayHint      <- Option(workspace.getInlayHint)
+        refreshSupport <- Option(inlayHint.getRefreshSupport)
+      } yield refreshSupport
+      opt.getOrElse(false)
+    }
+
+    def semanticTokensRefreshSupport: Boolean = {
+      val opt: Option[Boolean] = for {
+        capabilities   <- Option(params.getCapabilities)
+        workspace      <- Option(capabilities.getWorkspace)
+        semanticTokens <- Option(workspace.getSemanticTokens)
+        refreshSupport <- Option(semanticTokens.getRefreshSupport)
+      } yield refreshSupport
+      opt.getOrElse(false)
+    }
+
     def applyEditSupport: Boolean = {
       val opt: Option[Boolean] = for {
         capabilities <- Option(params.getCapabilities)

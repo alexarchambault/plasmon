@@ -521,6 +521,14 @@ object TestUtil {
   ): Seq[DefinitionResult] =
     driver.definition(path, pos).map(definitionResultOf(workspace, _))
 
+  def goToTypeDefs(
+    driver: ServerDriver,
+    workspace: os.Path,
+    path: os.Path,
+    pos: l.Position
+  ): Seq[DefinitionResult] =
+    driver.typeDefinition(path, pos).map(definitionResultOf(workspace, _))
+
   final case class DefinitionResult(
     path: String,
     line: Int,

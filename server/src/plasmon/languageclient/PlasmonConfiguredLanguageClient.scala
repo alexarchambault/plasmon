@@ -41,6 +41,17 @@ class PlasmonConfiguredLanguageClient(
       underlying.refreshCodeLenses.thenApply(_ => ())
     else CompletableFuture.completedFuture(())
 
+  // Clients that can't be asked to refresh these query them again on their own
+  override def refreshInlayHints(): CompletableFuture[Void] =
+    if (initParams.inlayHintRefreshSupport)
+      underlying.refreshInlayHints()
+    else CompletableFuture.completedFuture(null)
+
+  override def refreshSemanticTokens(): CompletableFuture[Void] =
+    if (initParams.semanticTokensRefreshSupport)
+      underlying.refreshSemanticTokens()
+    else CompletableFuture.completedFuture(null)
+
   override def executeClientCommand(params: l.ExecuteCommandParams): Unit =
     underlying.executeClientCommand(params)
 

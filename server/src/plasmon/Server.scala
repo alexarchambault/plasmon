@@ -25,6 +25,7 @@ import plasmon.index.{
 }
 import plasmon.languageclient.*
 import plasmon.pc.{
+  InlayHintsOptions,
   JdkClasses,
   NopReportContext,
   PresentationCompilers,
@@ -98,6 +99,13 @@ final class Server(
   val stopBuildToolAfterLoad: Boolean = false,
   val jdkClasses: JdkClasses = JdkClasses.default
 ) extends IndexerServerLike with BspServersServerLike with AutoCloseable {
+
+  /** The kinds of inlay hints `textDocument/inlayHint` requests get (none by default)
+    *
+    * Set from the command line, then from the initialization options and the settings of the
+    * client.
+    */
+  @volatile var inlayHintsOptions: InlayHintsOptions = InlayHintsOptions.empty
 
   private var initializeParamsOpt0 = Option.empty[l.InitializeParams]
   def setInitializeParams(params: l.InitializeParams): Unit = {
@@ -754,6 +762,20 @@ final class Server(
     if (autoCompile)
       for (targetId <- targetIds)
         presentationCompilers.reset(targetId)
+    // What the presentation compilers say about a file can change once what it depends on got
+    // built: have the client ask again, like Metals does
+    refreshPcDecorations()
+  }
+
+  /** Has the client query again inlay hints and semantic tokens, if it can be asked to */
+  def refreshPcDecorations(): Unit = {
+    def logFailure(name: String)(f: java.util.concurrent.CompletableFuture[Void]): Unit =
+      f.whenComplete { (_, ex) =>
+        if (ex != null)
+          scribe.warn(s"Error asking the client to refresh $name", ex)
+      }
+    logFailure("inlay hints")(languageClient.refreshInlayHints())
+    logFailure("semantic tokens")(languageClient.refreshSemanticTokens())
   }
 
   def readAllSemanticdbs(): Unit =

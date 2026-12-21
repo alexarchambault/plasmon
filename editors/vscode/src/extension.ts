@@ -1165,7 +1165,11 @@ export function activate(context: vscode.ExtensionContext) {
 
   let clientOptions: LanguageClientOptions = {
     documentSelector: documentSelector,
-    initializationOptions
+    initializationOptions,
+    // Sends the plasmon settings (inlay hints, …) to the server, initially and on change
+    synchronize: {
+      configurationSection: "plasmon"
+    }
   }
 
   createClient(context, serverOptions(), clientOptions, false)

@@ -1,0 +1,11 @@
+[
+  {
+    "path": "Foo.scala",
+    "line": 4,
+    "colRange": [
+      13,
+      16
+    ],
+    "content": "Box"
+  }
+]
