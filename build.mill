@@ -33,7 +33,7 @@ object Versions {
 
   def scala213 = scala2
   def scala212 = "2.12.21"
-  def scala    = "3.10.0"
+  def scala    = "3.10.1"
 
   /** Scala 2 versions we have presentation compilers for, run in processes of their own */
   def scala2PcVersions = Seq(scala213, scala212)
